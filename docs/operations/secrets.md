@@ -34,7 +34,6 @@ here that has passed.
 | --- | --- | --- |
 | `DEMOS_READ_TOKEN` | 2027-11-16 | The GitHub token expires; make a new one with `heavymedl-labs` as resource owner, only `tetsu-demos`, and Contents read-only, then set the secret |
 | `ghcr-tetsu` | 2027-11-09 | The GitHub token expires; make a new one with only `read:packages` and set it on Render |
-| Grafana Cloud trial | 2026-11-27 | The stack's trial ends; with no card on file it stays on the free plan, so check a `served` line still arrives, then remove this row |
 
 ## Workflow tokens
 
