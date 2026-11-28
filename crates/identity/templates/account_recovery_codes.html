@@ -1,0 +1,65 @@
+{#- A staff member's recovery codes (ADR-0041, ADR-0097). Before a set is made: what codes are for, and a form that
+    makes one, or a login again when the session may not. Once made: the ten codes, shown once, with Download, Copy,
+    and Print, which the codes island shows and works, and a box saying they are saved, then Continue. -#}
+{% extends "account_shell.html" %}
+{% import "../../../web/templates/components.html" as shared %}
+{% block title %}Recovery codes – Tetsu{% endblock %}
+{% block scheme_head %}<script type="module" src="{{ codes_script }}"></script>{% endblock %}
+{% block content %}
+  <h1 class="text-2xl font-medium text-balance text-ink">Recovery codes</h1>
+  {%- if let Some(made) = made %}
+    <p class="mt-2 max-w-prose text-mini text-pretty text-muted"
+    >Save these codes now, somewhere only you can reach, such as a password manager. You won't see them again. Each
+      works once, and any codes you had before no longer work.</p>
+    <tetsu-codes class="mt-6 block max-w-md">
+      <div class="{% call shared::settings_card_style() %}{% endcall %}">
+        <ol
+          role="list"
+          aria-label="Recovery codes"
+          data-codes
+          class="grid grid-cols-1 gap-x-6 gap-y-2 px-4 py-4 font-mono text-mini text-ink sm:grid-cols-2"
+        >
+          {%- for code in made.codes %}
+            <li>{{ code }}</li>
+          {%- endfor %}
+        </ol>
+        <div data-actions hidden class="flex flex-wrap gap-2 border-t border-edge-soft px-4 py-3">
+          <button type="button" data-action="download" class="{% call shared::button_style(true, true) %}{% endcall %}"
+          >Download</button>
+          <button type="button" data-action="copy" class="{% call shared::button_style(true, true) %}{% endcall %}"
+          >Copy</button>
+          <button type="button" data-action="print" class="{% call shared::button_style(true, true) %}{% endcall %}"
+          >Print</button>
+          <p data-said role="status" class="self-center text-mini text-muted"></p>
+        </div>
+      </div>
+    </tetsu-codes>
+    <noscript><p class="mt-3 text-mini text-pretty text-muted"
+      >Copy or write down the codes before you go on.</p></noscript>
+    <form method="post" action="{{ base }}/settings/recovery-codes/save" class="mt-6 flex flex-col items-start gap-4">
+      <input type="hidden" name="form" value="{{ form }}">
+      <input type="hidden" name="set" value="{{ made.set }}">
+      <label class="flex items-center gap-2 text-mini text-ink">
+        <input type="checkbox" name="saved" value="yes" required class="size-4 accent-ink">
+        I've saved these codes
+      </label>
+      <button type="submit" class="{% call shared::button_style(false, true) %}{% endcall %}">Continue</button>
+    </form>
+  {%- else %}
+    <p class="mt-2 max-w-prose text-mini text-pretty text-muted"
+    >If you lose every passkey, one of your {{ count }} recovery codes and a code we email you let you add a new one.
+      Save them before you go on.</p>
+    {%- if may_make %}
+      <form method="post" action="{{ base }}/settings/recovery-codes" class="mt-6">
+        <input type="hidden" name="form" value="{{ form }}">
+        <button type="submit" class="{% call shared::button_style(false, true) %}{% endcall %}">Make my codes</button>
+      </form>
+    {%- else %}
+      <p class="mt-4 max-w-prose text-mini text-pretty text-muted">To make your codes, log in again.</p>
+      <form method="post" action="{{ again }}" class="mt-4">
+        <input type="hidden" name="form" value="{{ form }}">
+        <button type="submit" class="{% call shared::button_style(false, true) %}{% endcall %}">Log in again</button>
+      </form>
+    {%- endif %}
+  {%- endif %}
+{% endblock %}

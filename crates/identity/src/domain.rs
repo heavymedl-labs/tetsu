@@ -857,6 +857,84 @@ impl InviteId {
     }
 }
 
+/// How many recovery codes a set holds (ADR-0041).
+pub const CODES_IN_SET: usize = 10;
+/// How many characters a recovery code has: 115 bits, above the 112 at which a plain hash may keep it (ADR-0047).
+const CODE_LENGTH: usize = 23;
+/// Crockford's base 32: digits and capitals without I, L, O, or U, so no two characters read alike (ADR-0041).
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/// Where a code's groups end as the page shows it: after five, ten, fifteen, and nineteen characters (ADR-0097).
+const CODE_BREAKS: [usize; 4] = [5, 10, 15, 19];
+/// What a code's hash starts with, so it can never match another secret's.
+const CODE_HASH: &[u8] = b"tetsu recovery code\0";
+
+/// A recovery code (ADR-0041): 23 characters from a secure random source, of which only the hash is stored, shown
+/// once on the codes page and never printed, so no log line holds one.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RecoveryCode([u8; CODE_LENGTH]);
+
+impl RecoveryCode {
+    /// A code from `fill`, each character from one random byte's low five bits, so every character is equally
+    /// likely.
+    ///
+    /// # Errors
+    /// Fails with [`Error::Unavailable`] if the source cannot be read.
+    pub(crate) fn generate(fill: Fill) -> Result<Self, Error> {
+        let mut bytes = [0; CODE_LENGTH];
+        fill(&mut bytes).map_err(no_randomness)?;
+        Ok(Self(
+            bytes.map(|byte| CODE_ALPHABET[usize::from(byte & 31)]),
+        ))
+    }
+
+    /// The code as the page shows it, its groups joined by hyphens, which no character of it is.
+    #[must_use]
+    pub fn grouped(&self) -> String {
+        let mut text = String::with_capacity(CODE_LENGTH + CODE_BREAKS.len());
+        for (at, character) in self.0.iter().enumerate() {
+            if CODE_BREAKS.contains(&at) {
+                text.push('-');
+            }
+            text.push(char::from(*character));
+        }
+        text
+    }
+
+    /// The SHA-256 hash that stands for the code in storage, of its own prefix and then its characters, never its
+    /// hyphens (ADR-0047).
+    pub(crate) fn hash(&self) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(CODE_HASH)
+            .chain_update(self.0)
+            .finalize()
+            .into()
+    }
+}
+
+impl std::fmt::Debug for RecoveryCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RecoveryCode(hidden)")
+    }
+}
+
+/// A staff member's set of recovery codes, as their pages read it: when it was made, whether they saved it, and how
+/// many codes are unused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodeSet {
+    pub made_at: SystemTime,
+    pub saved: bool,
+    pub unused: u64,
+}
+
+/// A new set of codes, made for the codes page to show once: its public id, which saving it names, its codes, and
+/// whether it replaced a set the person had saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MadeCodes {
+    pub set: SessionId,
+    pub codes: Vec<RecoveryCode>,
+    pub replaced: bool,
+}
+
 /// Whether `text` is a UUID in its lowercase form, as a random public id is written.
 fn public_id(text: &str) -> bool {
     let groups = text.split('-').map(str::len);
@@ -1816,8 +1894,62 @@ mod tests {
         );
     }
 
+    /// Each of a code's characters is its random byte's low five bits, in Crockford's alphabet, so all 32 are as
+    /// likely and the high bits change nothing.
+    #[test]
+    fn a_recovery_code_takes_five_bits_a_character() {
+        let counting = |bytes: &mut [u8]| {
+            for (at, byte) in bytes.iter_mut().enumerate() {
+                *byte = u8::try_from(at).unwrap() + 0xe0;
+            }
+            Ok(())
+        };
+        let code = RecoveryCode::generate(counting).unwrap();
+        assert_eq!(code.grouped(), "01234-56789-ABCDE-FGHJ-KMNP");
+        let last = RecoveryCode::generate(|bytes| {
+            bytes.fill(0xff);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(last.grouped(), "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZ-ZZZZ");
+        assert_eq!(CODE_ALPHABET.len(), 32);
+        for look_alike in *b"ILOU" {
+            assert!(!CODE_ALPHABET.contains(&look_alike));
+        }
+    }
+
+    /// A code is stored only as a hash of its characters under its own prefix, never printed, and two codes differ.
+    #[test]
+    fn a_recovery_code_is_hashed_and_hidden() {
+        let code = RecoveryCode::generate(|bytes| {
+            bytes.fill(1);
+            Ok(())
+        })
+        .unwrap();
+        // Every random byte of 1 is the character 1, 0x31.
+        let mut plain = CODE_HASH.to_vec();
+        plain.extend_from_slice(&[0x31; 23]);
+        let prefixed: [u8; 32] = Sha256::digest(&plain).into();
+        let bare: [u8; 32] = Sha256::digest([0x31; 23]).into();
+        assert_eq!(code.hash(), prefixed);
+        assert_ne!(code.hash(), bare);
+        assert_eq!(format!("{code:?}"), "RecoveryCode(hidden)");
+        let one = RecoveryCode::generate(getrandom::fill).unwrap();
+        let other = RecoveryCode::generate(getrandom::fill).unwrap();
+        assert_ne!(one, other);
+        assert_ne!(one.hash(), other.hash());
+        assert_eq!(one.grouped().len(), 27);
+    }
+
     #[test]
     fn a_failed_random_source_is_unavailable() {
+        assert_eq!(
+            RecoveryCode::generate(|_| Err(getrandom::Error::UNSUPPORTED)),
+            Err(Error::Unavailable(format!(
+                "no secure random source: {}",
+                getrandom::Error::UNSUPPORTED
+            )))
+        );
         assert_eq!(
             SessionToken::generate(|_| Err(getrandom::Error::UNSUPPORTED)),
             Err(Error::Unavailable(format!(

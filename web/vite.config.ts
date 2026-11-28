@@ -26,6 +26,7 @@ export default defineConfig({
         session: resolve(here, "src/session/main.ts"),
         scheme: resolve(here, "src/scheme/main.ts"),
         menu: resolve(here, "src/menu/main.ts"),
+        codes: resolve(here, "src/codes/main.ts"),
         icon: resolve(here, "../docs/brand/tetsu-avatar.svg"),
         "touch-icon": resolve(here, "../docs/brand/tetsu-avatar.png"),
       },

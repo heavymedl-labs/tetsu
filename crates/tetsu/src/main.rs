@@ -552,6 +552,7 @@ fn realm_pages(
         session_script: assets::SESSION_SCRIPT,
         scheme_script: assets::SCHEME_SCRIPT,
         menu_script: assets::MENU_SCRIPT,
+        codes_script: assets::CODES_SCRIPT,
         mailbox: office.clone(),
         post: office.clone(),
         businesses: businesses.clone(),

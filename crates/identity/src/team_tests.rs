@@ -56,6 +56,8 @@ pub(crate) async fn team() -> (Accounts<impl crate::ports::StaffStore>, TestData
                 'manager', now() - interval '8 days', now() - interval '1 day'),
                ({OTHER}, '01900000-0000-7000-8000-000000000003', decode(repeat('03', 32), 'hex'), 7,
                 'instructor', now(), now() + interval '7 days');
+             INSERT INTO identity.staff_code_sets (staff_id, made_at, saved_at)
+               SELECT id, now(), now() FROM identity.staff;
              SELECT setval('identity.staff_id_seq', 7);"
         ),
     )

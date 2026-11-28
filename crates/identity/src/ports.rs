@@ -1,8 +1,8 @@
 //! The driven port Identity calls out through.
 
 use crate::domain::{
-    Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, Disabling, Ending,
-    Error, FailedCheck, Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member,
+    Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, CodeSet, Disabling,
+    Ending, Error, FailedCheck, Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member,
     NewPasskey, NewStaffInvite, PersonName, RateLimit, Realm, Redemption, Refusal, Removal, Role,
     RoleChange, Session, SessionId, SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony,
     Team, TeamChange, TeamInvite, TimeLeft,
@@ -50,10 +50,10 @@ pub trait AdminStore: LoginStore + AdminDirectory {}
 
 impl<T: LoginStore + AdminDirectory> AdminStore for T {}
 
-/// The staff realm's store: its login flow, its directory, and each business's team.
-pub trait StaffStore: LoginStore + StaffDirectory + TeamStore {}
+/// The staff realm's store: its login flow, its directory, each business's team, and each person's recovery codes.
+pub trait StaffStore: LoginStore + StaffDirectory + TeamStore + CodeStore {}
 
-impl<T: LoginStore + StaffDirectory + TeamStore> StaffStore for T {}
+impl<T: LoginStore + StaffDirectory + TeamStore + CodeStore> StaffStore for T {}
 
 /// Where a realm's accounts log in: sessions, invites, ceremonies, passkeys, and limits (ADR-0088). A session is reached
 /// only by its token's hash and realm, one at a time (ADR-0048), and the store keeps each realm's limits beside its own
@@ -428,4 +428,34 @@ pub trait TeamStore {
         &self,
         staff: AccountId,
     ) -> impl Future<Output = Result<Option<Duration>, Error>> + Send;
+}
+
+/// A staff member's recovery codes (ADR-0041, ADR-0097): one set at a time, each code kept only as its hash. Making
+/// or saving a set is bound to the session asking, and records an audit event naming its actor, with its outcome.
+pub trait CodeStore {
+    /// A staff member's set, or none for one who has none.
+    fn codes(
+        &self,
+        staff: AccountId,
+    ) -> impl Future<Output = Result<Option<CodeSet>, Error>> + Send;
+
+    /// Makes a new set from its codes' hashes in the session's name, replacing any set its staff member had, if the
+    /// session may: one a passkey proved within ten minutes, or, while they have no saved set, one joining began
+    /// within ten minutes. Answers the set's public id, and whether it replaced a saved set; none when the session
+    /// may not.
+    fn make_codes(
+        &self,
+        session: &Session,
+        hashes: &[[u8; 32]],
+        actor: &Actor,
+    ) -> impl Future<Output = Result<Option<(SessionId, bool)>, Error>> + Send;
+
+    /// Saves the set `set` in the session's name, once its staff member says they kept it, and says whether it was
+    /// saved now: not for a set saved already, replaced, or not theirs.
+    fn save_codes(
+        &self,
+        session: &Session,
+        set: &SessionId,
+        actor: &Actor,
+    ) -> impl Future<Output = Result<bool, Error>> + Send;
 }

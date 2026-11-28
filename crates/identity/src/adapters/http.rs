@@ -18,8 +18,9 @@ use serde_json::{Value, json};
 
 use crate::browser::{Change, ForChange, Logout, Origins, return_path};
 use crate::domain::{
-    Acceptance, Account, Actor, Answer, Ceremony, Device, Ending, Error, FailedCheck, HeldPasskey,
-    ListedSession, RateLimit, Realm, Session, SessionId, SessionToken, TimeLeft,
+    Acceptance, Account, Actor, Answer, CODES_IN_SET, Ceremony, CodeSet, Device, Ending, Error,
+    FailedCheck, HeldPasskey, ListedSession, RateLimit, Realm, Session, SessionId, SessionToken,
+    TimeLeft,
 };
 use crate::passkeys::{RelyingParty, base64url};
 use crate::ports::{BusinessNames, LoginStore, Post, StaffStore};
@@ -140,7 +141,7 @@ pub const LOGIN: &str = REALM.login;
 
 /// Every path Identity serves, in every realm, which the composition root checks each start with a name no tenant may
 /// hold.
-pub const PATHS: [&str; 21] = [
+pub const PATHS: [&str; 23] = [
     REALM.home,
     REALM.profile,
     REALM.security,
@@ -162,6 +163,8 @@ pub const PATHS: [&str; 21] = [
     STAFF_INVITATION,
     STAFF_ACCEPT_BEGIN,
     STAFF_ACCEPT_FINISH,
+    codes::CODES,
+    codes::SAVE,
 ];
 
 /// The admin pages' policy: the site's, with Tetsu's own script, its calls back to this origin, and forms
@@ -198,6 +201,8 @@ pub struct Web {
     pub scheme_script: &'static str,
     /// The settings shell's menu script, which keeps focus where it shows (#156).
     pub menu_script: &'static str,
+    /// The recovery codes page's script, which downloads, copies, and prints the codes it shows (ADR-0097).
+    pub codes_script: &'static str,
     /// The messages Mail kept rather than sent, which the mailbox page shows (ADR-0074).
     pub mailbox: Arc<dyn Mailbox>,
     /// Sends the email a page asks for, such as an invite from a Team page (ADR-0096).
@@ -271,6 +276,14 @@ struct SecurityPage {
     fresh: bool,
     /// The admin's live sessions, the one asking first (ADR-0059).
     sessions: Vec<Shown>,
+    /// A staff member's saved recovery codes, as the page's row says them; none for admins, who have none.
+    codes: Option<CodesRow>,
+}
+
+/// A saved set of recovery codes as Security says it: how many are unused, and how long ago it was made.
+struct CodesRow {
+    left: String,
+    made: String,
 }
 
 /// What every logged-in admin page holds (#148): the shared page's, and the admin the header names with the
@@ -317,6 +330,30 @@ struct Person {
     name: String,
     form: String,
     group: Option<Group>,
+    codes: Codes,
+}
+
+/// A person's recovery codes, as their pages read them: none needed in a realm without them, as admins', or the set
+/// a staff member has, if any (ADR-0041, ADR-0097).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Codes {
+    Unneeded,
+    Held(Option<CodeSet>),
+}
+
+impl Codes {
+    /// Whether the person must save a set before using their pages: a staff member with none saved.
+    fn unsaved(self) -> bool {
+        matches!(self, Self::Held(set) if !set.is_some_and(|set| set.saved))
+    }
+
+    /// The set a person has: a staff member's, if any, and none in a realm without codes.
+    fn set(self) -> Option<CodeSet> {
+        match self {
+            Self::Held(set) => set,
+            Self::Unneeded => None,
+        }
+    }
 }
 
 /// A business's group in the sidebar: the business's name, and its Team page (ADR-0096).
@@ -327,7 +364,9 @@ struct Group {
 
 impl Shell {
     fn of<S: LoginStore>(web: &Web, headers: &HeaderMap, person: Person, here: &str) -> Self {
-        let Person { name, form, group } = person;
+        let Person {
+            name, form, group, ..
+        } = person;
         let at = &REALM;
         Self {
             base: at.base,
@@ -369,6 +408,7 @@ macro_rules! through_shell {
 
 through_shell!(ProfilePage, SecurityPage, PreferencesPage, MailboxPage);
 
+mod codes;
 mod team;
 
 /// A session as the admin's page lists it: its id, which ending it names, its device, whether that is a phone,
@@ -444,6 +484,8 @@ struct Served<S> {
     /// Finds the business group a person's sidebar shows on their own pages: staff's first business, and none for
     /// admins (ADR-0096).
     group: Grouping<S>,
+    /// Finds a person's recovery codes: a staff member's set, and none needed for admins (ADR-0097).
+    codes: Coding<S>,
 }
 
 /// What finding a sidebar's business group comes to, boxed so [`Served`] can hold the finder as a plain function.
@@ -453,6 +495,15 @@ type Grouping<S> = for<'a> fn(&'a Served<S>, &'a Session) -> Grouped<'a>;
 /// The business group of a realm whose people work for no business: none.
 fn no_group<'a, S>(_: &'a Served<S>, _: &'a Session) -> Grouped<'a> {
     Box::pin(std::future::ready(Ok(None)))
+}
+
+/// What finding a person's recovery codes comes to, boxed as [`Grouped`] is.
+type Coded<'a> = Pin<Box<dyn Future<Output = Result<Codes, Error>> + Send + 'a>>;
+type Coding<S> = for<'a> fn(&'a Served<S>, &'a Session) -> Coded<'a>;
+
+/// The recovery codes of a realm whose people use none: none needed.
+fn no_codes<'a, S>(_: &'a Served<S>, _: &'a Session) -> Coded<'a> {
+    Box::pin(std::future::ready(Ok(Codes::Unneeded)))
 }
 
 type Shared<S> = State<Arc<Served<S>>>;
@@ -468,6 +519,7 @@ where
             admins,
             web,
             group: no_group::<S>,
+            codes: no_codes::<S>,
         },
     )
 }
@@ -489,8 +541,9 @@ where
         admins: staff,
         web,
         group: team::first_group::<S>,
+        codes: codes::held::<S>,
     };
-    serve_routes(team::routes(routes), served)
+    serve_routes(team::routes(routes).merge(codes::routes::<S>()), served)
 }
 
 /// Routes, each with the body limit, over what they serve.
@@ -656,10 +709,15 @@ async fn home<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) -> Re
 /// log in, returning here after.
 async fn profile<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) -> Response {
     let web = &served.web;
-    let (_, account, person) = match viewer(&served, &headers).await {
-        Ok(Some(viewer)) => viewer,
-        Ok(None) => return see_other(&return_to(&REALM, REALM.profile)),
-        Err(error) => return unavailable_page(web, "could not show an admin's profile", &error),
+    let seen = seen(
+        &served,
+        &headers,
+        REALM.profile,
+        "could not show an admin's profile",
+    );
+    let (_, account, person) = match seen.await {
+        Ok(viewer) => viewer,
+        Err(answer) => return answer.into_response(),
     };
     page(&ProfilePage {
         email: account.email.map(|email| email.as_str().to_string()),
@@ -670,23 +728,24 @@ async fn profile<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) ->
 /// The admin's Security (#156): their sessions and passkeys. Anyone without a live session is sent to log in,
 /// returning here after.
 async fn security<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) -> Response {
-    match shown(&served, &headers).await {
-        Ok(Some(page)) => page,
-        Ok(None) => see_other(&return_to(&REALM, REALM.security)),
-        Err(error) => unavailable_page(&served.web, "could not show an admin's security", &error),
-    }
+    let what = "could not show an admin's security";
+    let viewer = match seen(&served, &headers, REALM.security, what).await {
+        Ok(viewer) => viewer,
+        Err(answer) => return answer.into_response(),
+    };
+    shown(&served, &headers, viewer)
+        .await
+        .unwrap_or_else(|error| unavailable_page(&served.web, what, &error))
 }
 
 /// A person's Preferences (ADR-0095): the color scheme on this device, which the page's control keeps in its cookie.
 /// Anyone without a live session is sent to log in, returning here after.
 async fn preferences<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) -> Response {
     let web = &served.web;
-    let (_, _, person) = match viewer(&served, &headers).await {
-        Ok(Some(viewer)) => viewer,
-        Ok(None) => return see_other(&return_to(&REALM, REALM.preferences)),
-        Err(error) => {
-            return unavailable_page(web, "could not show a person's preferences", &error);
-        }
+    let what = "could not show a person's preferences";
+    let (_, _, person) = match seen(&served, &headers, REALM.preferences, what).await {
+        Ok(viewer) => viewer,
+        Err(answer) => return answer.into_response(),
     };
     page(&PreferencesPage {
         shell: Shell::of::<S>(web, &headers, person, REALM.preferences),
@@ -700,11 +759,11 @@ async fn mailbox<S: LoginStore>(
     uri: Uri,
 ) -> Response {
     let web = &served.web;
-    let (_, _, person) = match viewer(&served, &headers).await {
-        Ok(Some(viewer)) => viewer,
-        Ok(None) => return see_other(&return_to(&REALM, uri.path())),
-        Err(error) => return unavailable_page(web, "could not show the mailbox", &error),
-    };
+    let (_, _, person) =
+        match seen(&served, &headers, uri.path(), "could not show the mailbox").await {
+            Ok(viewer) => viewer,
+            Err(answer) => return answer.into_response(),
+        };
     let Ok(captured) = web.mailbox.captured().await else {
         let error = Error::Unavailable("mail's store failed; its log says why".into());
         return unavailable_page(web, "could not show the mailbox", &error);
@@ -737,14 +796,33 @@ async fn viewer<S: LoginStore>(
     // A session found live names an enabled admin, so an account is missing only if they were disabled since.
     let account = served.admins.account(&session).await?;
     let group = (served.group)(served, &session).await?;
+    let codes = (served.codes)(served, &session).await?;
     Ok(account.map(|account| {
         let person = Person {
             name: account.name.clone(),
             form,
             group,
+            codes,
         };
         (session, account, person)
     }))
+}
+
+/// The viewer of one of a person's pages, or the answer the request gets instead: a login for anyone without a live
+/// session, returning to `back` after, the codes page for a staff member with no saved codes (ADR-0097), and an
+/// unavailable page, saying `what` failed, if storage fails.
+async fn seen<S: LoginStore>(
+    served: &Served<S>,
+    headers: &HeaderMap,
+    back: &str,
+    what: &str,
+) -> Result<(Session, Account, Person), Refused> {
+    match viewer(served, headers).await {
+        Ok(Some(viewer)) if viewer.2.codes.unsaved() => Err(Refused::with(see_other(codes::CODES))),
+        Ok(Some(viewer)) => Ok(viewer),
+        Ok(None) => Err(Refused::with(see_other(&return_to(&REALM, back)))),
+        Err(error) => Err(Refused::with(unavailable_page(&served.web, what, &error))),
+    }
 }
 
 /// A name's initials as the header's menu button shows them: the first letters of its first and last words, in
@@ -820,14 +898,18 @@ async fn viewing<S: LoginStore>(
 async fn shown<S: LoginStore>(
     served: &Served<S>,
     headers: &HeaderMap,
-) -> Result<Option<Response>, Error> {
-    let Some((session, account, person)) = viewer(served, headers).await? else {
-        return Ok(None);
-    };
+    viewer: (Session, Account, Person),
+) -> Result<Response, Error> {
+    let (session, account, person) = viewer;
     let sessions = served.admins.sessions(&session).await?;
     let web = &served.web;
     let now = SystemTime::now();
-    Ok(Some(page(&SecurityPage {
+    let codes = person.codes.set().map(|set| CodesRow {
+        left: format!("{} of {CODES_IN_SET} left", set.unused),
+        made: format!("Made {}", ago(set.made_at, now)),
+    });
+    Ok(page(&SecurityPage {
+        codes,
         user: base64url(&account.user_handle),
         credentials: account
             .passkeys
@@ -843,7 +925,7 @@ async fn shown<S: LoginStore>(
             .map(|listed| Shown::of(listed, now))
             .collect(),
         shell: Shell::of::<S>(web, headers, person, REALM.security),
-    })))
+    }))
 }
 
 /// How long the browser's session has left, read without renewing it, for the session island's clock: only the
@@ -1277,6 +1359,80 @@ async fn end_sessions<S: LoginStore>(
     }
 }
 
+/// The session a change in `headers`, carrying the form token `form`, is checked in (ADR-0059, `v5.0.0-3.5.1`).
+async fn checking<S: LoginStore>(
+    served: &Served<S>,
+    headers: &HeaderMap,
+    form: &str,
+) -> Result<ForChange, Error> {
+    let change = change(headers, form);
+    served
+        .admins
+        .session_for_change(&served.web.origins, &change)
+        .await
+}
+
+/// A posted page form: where it came from, its headers, and its body.
+#[derive(Clone, Copy)]
+struct Posted<'a> {
+    from: &'a Requester,
+    headers: &'a HeaderMap,
+    body: &'a [u8],
+}
+
+/// How a page's form is answered when it cannot act: the route a refused one is recorded under, the page someone
+/// logged out returns to after logging in, and what failed, for the log, when storage does.
+struct FormRoute<'a> {
+    route: &'static str,
+    back: &'a str,
+    what: &'static str,
+    /// Whether the form is refused to a staff member with no saved codes, who is sent to save them first, as a
+    /// business's changes are; the codes page's own forms are not (ADR-0097).
+    gated: bool,
+}
+
+/// The session a page's form acts in, checked as every change is, or the answer the form gets instead: a request
+/// from elsewhere or without its session's form token is refused, one whose session has ended goes to log in, and
+/// one storage cannot check is unavailable.
+async fn form_session<S: LoginStore>(
+    served: &Served<S>,
+    posted: &Posted<'_>,
+    at: &FormRoute<'_>,
+) -> Result<crate::CheckedSession, Refused> {
+    let Posted {
+        from,
+        headers,
+        body,
+    } = *posted;
+    let form = field(body, "form").unwrap_or_default();
+    match checking(served, headers, form).await {
+        Ok(ForChange::Acting(checked)) if at.gated => saved_first(served, checked, at.what).await,
+        Ok(ForChange::Acting(checked)) => Ok(checked),
+        Ok(ForChange::NoSession) => Err(Refused::with(see_other(&return_to(&REALM, at.back)))),
+        Ok(ForChange::Refused(check)) => Err(Refused::with(
+            refused_form(served, from, headers, at.route, check).await,
+        )),
+        Err(error) => Err(Refused::with(unavailable_page(
+            &served.web,
+            at.what,
+            &error,
+        ))),
+    }
+}
+
+/// A checked session, for a staff member who has saved codes; one who has not is sent to save them (ADR-0097).
+async fn saved_first<S: LoginStore>(
+    served: &Served<S>,
+    checked: crate::CheckedSession,
+    what: &'static str,
+) -> Result<crate::CheckedSession, Refused> {
+    match (served.codes)(served, checked.session()).await {
+        Ok(codes) if codes.unsaved() => Err(Refused::with(see_other(codes::CODES))),
+        Ok(_) => Ok(checked),
+        Err(error) => Err(Refused::with(unavailable_page(&served.web, what, &error))),
+    }
+}
+
 /// Records a form a check refused (#152), then the page it gets: forbidden, or unavailable if the record could not
 /// be made.
 async fn refused_form<S: LoginStore>(
@@ -1310,12 +1466,7 @@ async fn acting<S: LoginStore>(
     sent: &Value,
     route: &'static str,
 ) -> Result<crate::CheckedSession, Refused> {
-    let change = change(headers, sent["form"].as_str().unwrap_or_default());
-    match served
-        .admins
-        .session_for_change(&served.web.origins, &change)
-        .await
-    {
+    match checking(served, headers, sent["form"].as_str().unwrap_or_default()).await {
         Ok(ForChange::Acting(checked)) => Ok(checked),
         Ok(ForChange::NoSession) => {
             Err(Refused::with(refusal(StatusCode::UNAUTHORIZED, LOGGED_OUT)))
@@ -1584,6 +1735,22 @@ fn browser(realm: Realm, headers: &HeaderMap, account: Option<crate::AccountId>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A realm without codes needs none saved and has no set; a staff member needs a saved one.
+    #[test]
+    fn only_staff_without_a_saved_set_must_save_codes() {
+        let set = |saved| CodeSet {
+            made_at: SystemTime::UNIX_EPOCH,
+            saved,
+            unused: 3,
+        };
+        assert!(!Codes::Unneeded.unsaved());
+        assert_eq!(Codes::Unneeded.set(), None);
+        assert!(Codes::Held(None).unsaved());
+        assert!(Codes::Held(Some(set(false))).unsaved());
+        assert!(!Codes::Held(Some(set(true))).unsaved());
+        assert_eq!(Codes::Held(Some(set(true))).set(), Some(set(true)));
+    }
 
     /// Logging in to accept sets the session's cookie whatever the invite came to, and says why it was not accepted
     /// when it was not.

@@ -20,6 +20,7 @@ const SCRIPT: &str = "/assets/passkey-test.js";
 pub(crate) const PROFILE: &str = "/settings/profile";
 pub(crate) const SESSION_SCRIPT: &str = "/assets/session-test.js";
 pub(crate) const MENU_SCRIPT: &str = "/assets/menu-test.js";
+pub(crate) const CODES_SCRIPT: &str = "/assets/codes-test.js";
 const POLICY: &str = "default-src 'none'; object-src 'none'; script-src 'self'; connect-src 'self'; \
                       style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; \
                       frame-ancestors 'none'";
@@ -155,6 +156,7 @@ fn web(mailbox: Arc<dyn Mailbox>) -> Web {
         session_script: SESSION_SCRIPT,
         scheme_script: "/assets/scheme-test.js",
         menu_script: MENU_SCRIPT,
+        codes_script: CODES_SCRIPT,
         mailbox,
         post: Arc::new(Posted::default()),
         businesses: Arc::new(Businesses),

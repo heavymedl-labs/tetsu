@@ -18,6 +18,10 @@ mod account_tests;
 #[cfg(test)]
 mod adding_tests;
 #[cfg(test)]
+mod codes_page_tests;
+#[cfg(test)]
+mod codes_tests;
+#[cfg(test)]
 mod http_tests;
 #[cfg(test)]
 mod join_tests;
@@ -46,12 +50,12 @@ pub use adapters::postgres::{postgres_staff_store, postgres_store};
 pub use browser::{Change, CheckedSession, ForChange, Logout, Origins};
 pub use domain::{
     Acceptance, Accepting, Account, AccountId, Actor, Addition, AdminSummary, Answer, BusinessId,
-    Ceremony, CeremonyKind, CeremonyToken, Device, Disabling, Ending, Error, FailedCheck,
+    Ceremony, CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck,
     HeldPasskey, Invitation, InviteId, InviteToken, Invitee, Issue, Limits, ListedSession, Login,
-    Member, NewPasskey, NewStaffInvite, OpenInvite, Permission, PersonName, RateLimit, Realm,
-    Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart, SessionToken,
-    Signer, StaffInvite, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite,
-    TeamMember, TimeLeft,
+    MadeCodes, Member, NewPasskey, NewStaffInvite, OpenInvite, Permission, PersonName, RateLimit,
+    Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
+    SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, TakenAddition, TakenCeremony,
+    Team, TeamChange, TeamInvite, TeamMember, TimeLeft,
 };
 pub use mail::{invite_message, staff_invite_message};
 pub use passkeys::RelyingParty;

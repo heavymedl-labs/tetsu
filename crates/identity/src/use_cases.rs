@@ -3,14 +3,14 @@
 use crate::browser::{Change, CheckedSession, ForChange, Logout, Origins};
 use crate::domain::{
     Acceptance, Accepting, Account, AccountId, Actor, Addition, AdminSummary, Answer, BusinessId,
-    Ceremony, CeremonyKind, CeremonyToken, Device, Disabling, Ending, Error, FailedCheck, Fill,
-    Invitation, InviteId, InviteToken, Issue, ListedSession, Login, Member, NewPasskey,
-    NewStaffInvite, Permission, PersonName, RateLimit, Realm, Redemption, Refusal, Removal, Role,
-    RoleChange, Session, SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue,
-    Team, TeamChange, TeamInvite, TimeLeft,
+    CODES_IN_SET, Ceremony, CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error,
+    FailedCheck, Fill, Invitation, InviteId, InviteToken, Issue, ListedSession, Login, MadeCodes,
+    Member, NewPasskey, NewStaffInvite, Permission, PersonName, RateLimit, Realm, RecoveryCode,
+    Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart, SessionToken,
+    Signer, StaffInvite, StaffIssue, Team, TeamChange, TeamInvite, TimeLeft,
 };
 use crate::passkeys::RelyingParty;
-use crate::ports::{AdminDirectory, LoginStore, StaffDirectory, StaffStore, TeamStore};
+use crate::ports::{AdminDirectory, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore};
 use tetsu_kernel::{Address, Requester};
 
 /// A realm's use cases over its store, in the realm the store names (ADR-0088). It offers nothing that reaches the
@@ -261,6 +261,53 @@ impl<S: StaffDirectory> Accounts<S> {
                 "the staff member at {to} holds a role at this business already"
             ))),
         }
+    }
+}
+
+impl<S: CodeStore> Accounts<S> {
+    /// A live session's staff member's set of recovery codes, or none for one who has none (ADR-0097).
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn codes(&self, session: &Session) -> Result<Option<CodeSet>, Error> {
+        self.store.codes(session.admin()).await
+    }
+
+    /// Makes a new set of ten recovery codes for a live session's staff member, replacing any they had, for the page
+    /// to show once (ADR-0041, ADR-0097); none when the session may not: one not proven by a passkey within ten
+    /// minutes, unless joining began it that recently and they have no saved set.
+    ///
+    /// # Errors
+    /// Fails if no secure random source can be read, or if storage fails.
+    pub async fn make_codes(
+        &self,
+        session: &Session,
+        actor: &Actor,
+    ) -> Result<Option<MadeCodes>, Error> {
+        let codes = (0..CODES_IN_SET)
+            .map(|_| RecoveryCode::generate(self.fill))
+            .collect::<Result<Vec<_>, _>>()?;
+        let hashes: Vec<[u8; 32]> = codes.iter().map(RecoveryCode::hash).collect();
+        let made = self.store.make_codes(session, &hashes, actor).await?;
+        Ok(made.map(|(set, replaced)| MadeCodes {
+            set,
+            codes,
+            replaced,
+        }))
+    }
+
+    /// Saves the set `set`, once a live session's staff member says they kept its codes, and says whether it was
+    /// saved now.
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn save_codes(
+        &self,
+        session: &Session,
+        set: &SessionId,
+        actor: &Actor,
+    ) -> Result<bool, Error> {
+        self.store.save_codes(session, set, actor).await
     }
 }
 

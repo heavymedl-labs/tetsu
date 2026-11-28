@@ -8,10 +8,9 @@ use axum::extract::Path;
 
 use super::{
     Accounts, Group, HeaderMap, Person, REALM, Response, Served, Shared, Shell, State, StatusCode,
-    Template, Uri, Web, ago, change, field, page, query, refused_form, return_to, see_other, text,
-    unavailable_page,
+    Template, Uri, Web, ago, field, page, query, return_to, see_other, text, unavailable_page,
 };
-use super::{Bytes, Extension, ForChange, IntoResponse, MethodRouter, NotFoundPage, scheme_of};
+use super::{Bytes, Extension, IntoResponse, MethodRouter, NotFoundPage, scheme_of};
 use crate::domain::Team;
 use crate::domain::{
     AccountId, Actor, Device, Error, InviteId, Member, OpenInvite, Permission, PersonName, Realm,
@@ -156,10 +155,12 @@ struct RemovePage {
 
 through_shell!(TeamPage, RemovePage);
 
-/// What a business's page finds for a request: the page itself, someone to send to log in, or nothing to show.
+/// What a business's page finds for a request: the page itself, someone to send to log in or to save their
+/// recovery codes (ADR-0097), or nothing to show.
 enum Found<T> {
     Shown(T),
     LoggedOut,
+    Unsaved,
     Missing,
 }
 
@@ -174,6 +175,9 @@ async fn at_business<S: StaffStore>(
     let Some((session, _, mut person)) = super::viewer(served, headers).await? else {
         return Ok(Found::LoggedOut);
     };
+    if person.codes.unsaved() {
+        return Ok(Found::Unsaved);
+    }
     match member_there(&served.admins, &served.web, &session, slug).await? {
         Some((business, member)) => {
             person.group = Some(group_of(&business));
@@ -268,6 +272,7 @@ async fn there<S: StaffStore>(
     let (_, business, member, person) = match at_business(served, headers, slug).await? {
         Found::Shown(found) => found,
         Found::LoggedOut => return Ok(Found::LoggedOut),
+        Found::Unsaved => return Ok(Found::Unsaved),
         Found::Missing => return Ok(Found::Missing),
     };
     let team = served.admins.team(&member).await?.unwrap_or_default();
@@ -292,6 +297,7 @@ async fn business_page<S: StaffStore>(
     match there(served, headers, slug).await {
         Ok(Found::Shown(found)) => build(found),
         Ok(Found::LoggedOut) => see_other(&return_to(&REALM, back)),
+        Ok(Found::Unsaved) => see_other(super::codes::CODES),
         Ok(Found::Missing) => missing(web, headers),
         Err(error) => unavailable_page(web, "could not show a business's page", &error),
     }
@@ -603,18 +609,20 @@ async fn acted<S: StaffStore>(served: &Served<S>, form: &Form<'_>, act: Act) -> 
         body,
     } = *form;
     let web = &served.web;
-    let change = change(headers, field(body, "form").unwrap_or_default());
-    let checked = match served
-        .admins
-        .session_for_change(&web.origins, &change)
-        .await
-    {
-        Ok(ForChange::Acting(checked)) => checked,
-        Ok(ForChange::NoSession) => return see_other(&return_to(&REALM, &team_of(slug))),
-        Ok(ForChange::Refused(check)) => {
-            return refused_form(served, from, headers, act.route(), check).await;
-        }
-        Err(error) => return unavailable_page(web, "could not change a business's team", &error),
+    let posted = super::Posted {
+        from,
+        headers,
+        body,
+    };
+    let at = super::FormRoute {
+        route: act.route(),
+        back: &team_of(slug),
+        what: "could not change a business's team",
+        gated: true,
+    };
+    let checked = match super::form_session(served, &posted, &at).await {
+        Ok(checked) => checked,
+        Err(answer) => return answer.into_response(),
     };
     let session = checked.session();
     let found = member_there(&served.admins, web, session, slug).await;

@@ -90,6 +90,8 @@ pub fn staff_invite_message(
 pub(crate) enum Notice {
     Login,
     Passkey,
+    /// A staff member's new recovery codes, which replace any they had (ADR-0041, ADR-0097).
+    Codes,
 }
 
 impl Notice {
@@ -99,6 +101,7 @@ impl Notice {
             "identity.logged_in" => Some(Self::Login),
             // Joining stores the admin's first passkey, so it is told like any other.
             "identity.passkey_added" | "identity.invite_redeemed" => Some(Self::Passkey),
+            "identity.recovery_codes_made" => Some(Self::Codes),
             _ => None,
         }
     }
@@ -107,6 +110,7 @@ impl Notice {
         match self {
             Self::Login => "New login to your Tetsu account",
             Self::Passkey => "A passkey was added to your Tetsu account",
+            Self::Codes => "New recovery codes for your Tetsu account",
         }
     }
 
@@ -114,6 +118,7 @@ impl Notice {
         match self {
             Self::Login => "You logged in to Tetsu",
             Self::Passkey => "A passkey was added to your Tetsu account",
+            Self::Codes => "New recovery codes were made for your Tetsu account",
         }
     }
 }
@@ -298,6 +303,24 @@ mod tests {
                 .contains("A passkey was added to your Tetsu account on ")
         );
         assert!(notice_message(Notice::Login, "ada@localhost", at, "e-3").is_none());
+    }
+
+    #[test]
+    fn new_recovery_codes_are_told_without_any_code() {
+        assert_eq!(
+            Notice::of("identity.recovery_codes_made"),
+            Some(Notice::Codes)
+        );
+        assert_eq!(Notice::of("identity.recovery_codes_saved"), None);
+        let at = &Happened {
+            at: "November 28, 2026, 09:15 UTC",
+            device: "Safari on iOS",
+        };
+        let codes = notice_message(Notice::Codes, "ada@example.com", at, "e-4").unwrap();
+        assert_eq!(codes.subject(), "New recovery codes for your Tetsu account");
+        assert!(codes.text().contains(
+            "New recovery codes were made for your Tetsu account on November 28, 2026, 09:15 UTC, from Safari on iOS."
+        ));
     }
 
     #[test]

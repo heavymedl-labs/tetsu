@@ -1,7 +1,7 @@
 //! Identity's notices (ADR-0074): a login or an added passkey that went through is emailed to the admin, once,
 //! through the dispatcher, and a notice that could not go just now is tried again.
 
-use support::{ready, record};
+use support::{bo_lim, ready, record};
 use tetsu_kernel::{Delivery, MailError, Message};
 use tetsu_postgres::connect;
 
@@ -38,6 +38,20 @@ mod support {
             self.sent.lock().expect("a lock").push(message.clone());
             std::future::ready(*self.answer.lock().expect("a lock"))
         }
+    }
+
+    /// Staff member Bo Lim, with an address, by id.
+    pub async fn bo_lim(database: &TestDatabase) -> i64 {
+        let client = tetsu_postgres::connect(database).await.expect("connects");
+        client
+            .query_one(
+                "INSERT INTO identity.staff (name, email) VALUES ('Bo Lim', 'bo@example.com') RETURNING id",
+                &[],
+            )
+            .await
+            .expect("inserts")
+            .try_get(0)
+            .expect("an id")
     }
 
     /// Admin 1 with an address and admin 2 without, a dispatcher handing Identity's events to the notices,
@@ -140,22 +154,7 @@ async fn a_login_a_passkey_and_a_join_are_each_told_once() {
 #[tokio::test]
 async fn a_staff_members_login_and_passkey_are_told_to_them() {
     let (database, pool, dispatcher, recorder) = ready().await;
-    connect(&database)
-        .await
-        .unwrap()
-        .batch_execute(
-            "INSERT INTO identity.staff (name, email) VALUES ('Bo Lim', 'bo@example.com')",
-        )
-        .await
-        .unwrap();
-    let staff: i64 = connect(&database)
-        .await
-        .unwrap()
-        .query_one("SELECT id FROM identity.staff", &[])
-        .await
-        .unwrap()
-        .try_get(0)
-        .unwrap();
+    let staff = bo_lim(&database).await;
     record(
         &pool,
         "identity.logged_in",
@@ -179,6 +178,29 @@ async fn a_staff_members_login_and_passkey_are_told_to_them() {
         sent.iter()
             .any(|message| message.text().contains(" UTC, from Safari on iOS."))
     );
+}
+
+/// New recovery codes are told; saving them, or a refusal to make them, is not (ADR-0097).
+#[tokio::test]
+async fn a_staff_members_new_codes_are_told_to_them() {
+    let (database, pool, dispatcher, recorder) = ready().await;
+    let staff = bo_lim(&database).await;
+    for (kind, outcome) in [
+        ("identity.recovery_codes_made", "changed"),
+        ("identity.recovery_codes_made", "refused"),
+        ("identity.recovery_codes_saved", "changed"),
+    ] {
+        let payload = format!(r#"{{"staff_id": {staff}, "outcome": "{outcome}"}}"#);
+        record(&pool, kind, &payload).await;
+    }
+    dispatcher.deliver_due().await.unwrap();
+    let sent = recorder.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0].subject(),
+        "New recovery codes for your Tetsu account"
+    );
+    assert_eq!(sent[0].to().as_str(), "bo@example.com");
 }
 
 #[tokio::test]

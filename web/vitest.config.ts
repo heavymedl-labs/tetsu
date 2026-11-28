@@ -22,6 +22,7 @@ export default defineConfig({
         "web/src/session/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
         "web/src/scheme/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
         "web/src/menu/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
+        "web/src/codes/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
         // Shared code the logged-in islands rely on is Tier 1 with them.
         "web/src/shared/**": { lines: 100, branches: 100, functions: 100, statements: 100 },
       },

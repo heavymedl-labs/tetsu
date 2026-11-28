@@ -117,7 +117,8 @@ Outbound adapters implement it.
 members' identities, and customer accounts ([ADR-0040](adr/0040-identity-and-sign-in.md)).
 
 **Recovery code.** A one-time secret a person saves, required for staff and owners and offered to customers,
-which with an email code lets them enroll a new passkey on their account ([ADR-0041](adr/0041-account-recovery.md)).
+which with an email code lets them enroll a new passkey on their account ([ADR-0041](adr/0041-account-recovery.md),
+[ADR-0097](adr/0097-saving-recovery-codes.md)).
 
 **Reference business.** A fictional business that adopts Tetsu, used to check
 decisions, milestones, and tests from a customer's side. There is one for each

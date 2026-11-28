@@ -40,7 +40,12 @@ async fn cookie_for(database: &TestDatabase, staff: i64) -> String {
 }
 
 /// A page's form, posted as a browser would from the site itself, with `fields` encoded as a form encodes them.
-async fn submit(address: SocketAddr, path: &str, cookie: &str, fields: &[(&str, &str)]) -> Reply {
+pub(crate) async fn submit(
+    address: SocketAddr,
+    path: &str,
+    cookie: &str,
+    fields: &[(&str, &str)],
+) -> Reply {
     let body = fields
         .iter()
         .map(|(name, value)| format!("{name}={}", value.replace('@', "%40").replace(' ', "+")))

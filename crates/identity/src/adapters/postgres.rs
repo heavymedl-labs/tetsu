@@ -13,13 +13,15 @@ use tokio_postgres::types::{FromSql, ToSql};
 
 use crate::domain::{
     Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, CeremonyKind,
-    Disabling, Ending, Error, FailedCheck, HeldPasskey, Invitation, InviteId, Invitee, Issue,
-    ListedSession, Login, Member, NewPasskey, NewStaffInvite, OpenInvite, PersonName, RateLimit,
-    Realm, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart,
-    Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite, TeamMember,
-    TimeLeft,
+    CodeSet, Disabling, Ending, Error, FailedCheck, HeldPasskey, Invitation, InviteId, Invitee,
+    Issue, ListedSession, Login, Member, NewPasskey, NewStaffInvite, OpenInvite, PersonName,
+    RateLimit, Realm, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
+    SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite,
+    TeamMember, TimeLeft,
 };
-use crate::ports::{AdminDirectory, AdminStore, LoginStore, StaffDirectory, StaffStore, TeamStore};
+use crate::ports::{
+    AdminDirectory, AdminStore, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore,
+};
 use crate::use_cases::Accounts;
 
 /// The login flow every realm shares, written once as the admin realm's (ADR-0091).
@@ -144,6 +146,10 @@ pub static MIGRATIONS: LazyLock<Vec<Migration>> = LazyLock::new(|| {
             version: 20,
             sql: include_str!("../../migrations/0020_validate_invite_limit.sql"),
         },
+        Migration {
+            version: 21,
+            sql: include_str!("../../migrations/0021_staff_recovery_codes.sql"),
+        },
     ]
 });
 /// Identity's schema, which names the role its transactions act as (ADR-0042).
@@ -168,6 +174,9 @@ const STAFF_INVITE_FROM: &str = include_str!("../../sql/staff_invite_from.sql");
 const STAFF_CHANGE_ROLE: &str = include_str!("../../sql/staff_change_role.sql");
 const STAFF_REMOVE: &str = include_str!("../../sql/staff_remove.sql");
 const STAFF_CANCEL_INVITE: &str = include_str!("../../sql/staff_cancel_invite.sql");
+const STAFF_CODES: &str = include_str!("../../sql/staff_codes.sql");
+const STAFF_MAKE_CODES: &str = include_str!("../../sql/staff_make_codes.sql");
+const STAFF_SAVE_CODES: &str = include_str!("../../sql/staff_save_codes.sql");
 const DISABLE_ADMIN: &str = include_str!("../../sql/disable_admin.sql");
 const END_ADMIN_SESSIONS: &str = include_str!("../../sql/end_admin_sessions.sql");
 const END_REALM_SESSIONS: &str = include_str!("../../sql/end_realm_sessions.sql");
@@ -1323,6 +1332,82 @@ impl TeamStore for PostgresStaff {
             .await?;
         wait_in(&rows)
     }
+}
+
+impl CodeStore for PostgresStaff {
+    async fn codes(&self, staff: AccountId) -> Result<Option<CodeSet>, Error> {
+        let rows = self.query(STAFF_CODES, &[&staff.get()]).await?;
+        rows.first().map(code_set_from).transpose()
+    }
+
+    async fn make_codes(
+        &self,
+        session: &Session,
+        hashes: &[[u8; 32]],
+        actor: &Actor,
+    ) -> Result<Option<(SessionId, bool)>, Error> {
+        let hashes: Vec<&[u8]> = hashes.iter().map(<[u8; 32]>::as_slice).collect();
+        let staff = session.admin().get();
+        let parameters: [&(dyn ToSql + Sync); 3] = [&session.hash.as_slice(), &staff, &hashes];
+        let made = OnceLock::new();
+        self.query_recording(STAFF_MAKE_CODES, &parameters, &|rows| {
+            let found = rows.first().map(made_from).transpose()?;
+            let reason = found.is_none().then_some("stale");
+            let replaced = found.as_ref().is_some_and(|(_, replaced)| *replaced);
+            let _ = made.set(found);
+            let payload = naming(Realm::Staff, staff, json!({ "replaced": replaced }));
+            Ok(Some(reasoned(
+                "identity.recovery_codes_made",
+                actor,
+                reason,
+                payload,
+            )))
+        })
+        .await?;
+        Ok(made.into_inner().flatten())
+    }
+
+    async fn save_codes(
+        &self,
+        session: &Session,
+        set: &SessionId,
+        actor: &Actor,
+    ) -> Result<bool, Error> {
+        let staff = session.admin().get();
+        let parameters: [&(dyn ToSql + Sync); 3] =
+            [&session.hash.as_slice(), &staff, &set.as_str()];
+        let saved = self
+            .decided(Place::Module, STAFF_SAVE_CODES, &parameters, |rows| {
+                let saved = answered(rows, "saved")?.unwrap_or(false);
+                let outcome = if saved { "changed" } else { "unchanged" };
+                let payload = naming(Realm::Staff, staff, json!({ "set": set.as_str() }));
+                Ok((
+                    Some(saved),
+                    Some(event(
+                        "identity.recovery_codes_saved",
+                        actor,
+                        outcome,
+                        payload,
+                    )),
+                ))
+            })
+            .await?;
+        Ok(saved.unwrap_or(false))
+    }
+}
+
+/// A staff member's set of codes as storage answers it; a count below zero is a storage failure.
+fn code_set_from(row: &Row) -> Result<CodeSet, Error> {
+    Ok(CodeSet {
+        made_at: column(row, "made_at")?,
+        saved: column::<Option<std::time::SystemTime>>(row, "saved_at")?.is_some(),
+        unused: count(row, "unused")?,
+    })
+}
+
+/// A new set's public id, and whether it replaced a saved set.
+fn made_from(row: &Row) -> Result<(SessionId, bool), Error> {
+    Ok((SessionId(column(row, "set_id")?), column(row, "replaced")?))
 }
 
 /// A Team page change: its statement and parameters, and how it is recorded: its event's kind, the outcome storage
@@ -2548,6 +2633,29 @@ mod tests {
         result
             .err()
             .is_some_and(|error| error.to_string().starts_with("storage failed"))
+    }
+
+    /// A set of codes, or a new set's answer, with a column of the wrong type is a storage failure.
+    #[tokio::test]
+    async fn a_code_set_of_the_wrong_type_is_a_storage_failure() {
+        let (pool, _database) = support::migrated().await;
+        let client = pool.get().await.expect("a connection");
+        let set = ["now()", "now()", "10::bigint"];
+        let columns = ["made_at", "saved_at", "unused"];
+        assert!(code_set_from(&selected(&client, &set, &columns).await[0]).is_ok());
+        for at in 0..set.len() {
+            let mut values = set;
+            values[at] = "'x'::text";
+            let rows = selected(&client, &values, &columns).await;
+            assert!(storage_failure(code_set_from(&rows[0])), "{at}");
+        }
+        let columns = ["set_id", "replaced"];
+        let made = selected(&client, &["'s'::text", "true"], &columns).await;
+        assert!(made_from(&made[0]).is_ok());
+        for values in [["1", "true"], ["'s'::text", "1"]] {
+            let rows = selected(&client, &values, &columns).await;
+            assert!(storage_failure(made_from(&rows[0])), "{values:?}");
+        }
     }
 
     /// A Team page row of the wrong type, in any column, or naming a role Identity never writes, is a storage

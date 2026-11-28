@@ -269,6 +269,17 @@ invites show only the email each was sent to, never a name, which another busine
 posts no name. A staff member's own pages show their first business's group while their role may see its
 team.
 
+## Recovery codes
+
+A staff member saves ten recovery codes at `/settings/recovery-codes`
+([ADR-0097](../../docs/adr/0097-saving-recovery-codes.md)), and every other page of theirs, and every change to a
+business, sends them there until they have, so staff who joined before codes save theirs at their next login. Making a set is a form whose answer shows the
+codes once; the page's island downloads, copies, and prints them from the page, since only each code's SHA-256 hash is
+stored, and a box saying they are saved, then Continue, saves the set. The database decides who may make one: a
+session a passkey proved in the last ten minutes, or, for a first set, the session joining began, for its first ten
+minutes. A new set replaces the old one whole, records an event, and emails a notice; Security lists how many codes are
+left. Using a code to recover is [#113](https://github.com/heavymedl-labs/tetsu/issues/113)'s. Admins have none.
+
 ## Not yet
 
 Rate limits, with the request's address in each record; revoking a link on its own (today a new link or a
