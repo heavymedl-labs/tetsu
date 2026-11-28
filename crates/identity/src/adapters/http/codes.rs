@@ -94,7 +94,9 @@ async fn shown<S: StaffStore>(
     let (session, _, person) = match viewer(served, headers).await {
         Ok(Some(viewer)) => viewer,
         Ok(None) => return see_other(&return_to(&REALM, CODES)),
-        Err(error) => return unavailable_page(web, "could not show a person's codes", &error),
+        Err(error) => {
+            return unavailable_page(web, headers, "could not show a person's codes", &error);
+        }
     };
     let set = person.codes.set();
     if made.is_none() && set.is_some_and(|set| set.saved) {
@@ -180,7 +182,12 @@ async fn make<S: StaffStore>(
     match served.admins.make_codes(session, &actor).await {
         Ok(Some(made)) => shown(served, headers, Some(made)).await,
         Ok(None) => see_other(CODES),
-        Err(error) => unavailable_page(&served.web, "could not make a person's codes", &error),
+        Err(error) => unavailable_page(
+            &served.web,
+            headers,
+            "could not make a person's codes",
+            &error,
+        ),
     }
 }
 
@@ -202,7 +209,12 @@ async fn save<S: StaffStore>(served: &Served<S>, form: &Posted<'_>, session: &Se
     match served.admins.save_codes(session, &set, &actor).await {
         Ok(true) => see_other(REALM.security),
         Ok(false) => see_other(CODES),
-        Err(error) => unavailable_page(&served.web, "could not save a person's codes", &error),
+        Err(error) => unavailable_page(
+            &served.web,
+            headers,
+            "could not save a person's codes",
+            &error,
+        ),
     }
 }
 

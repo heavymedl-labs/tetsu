@@ -54,6 +54,10 @@ struct NotFoundPage {
 struct UnavailablePage {
     demo: bool,
     stylesheet: &'static str,
+    /// The staff login the site header's "Log in" links to (ADR-0094).
+    login: Option<&'static str>,
+    /// The radio the site footer's color scheme control checks, from the visitor's cookie (ADR-0070).
+    scheme: &'static str,
 }
 
 /// A theme is data that can change, so it is kept only briefly.
@@ -151,7 +155,7 @@ fn theme_sheet(tenant: &Tenant) -> Response {
 }
 
 /// The tenant at a path segment, or the page to show instead: not found, in the visitor's color scheme, for an
-/// address no tenant holds, and unavailable when the lookup fails or takes too long.
+/// address no tenant holds, and unavailable, in it too, when the lookup fails or takes too long.
 async fn lookup<S: TenantStore>(
     served: &Served<S>,
     segment: Result<Path<String>, PathRejection>,
@@ -181,6 +185,8 @@ async fn lookup<S: TenantStore>(
         &UnavailablePage {
             demo: served.demo,
             stylesheet: served.stylesheet,
+            login: Some(served.login),
+            scheme: scheme.as_str(),
         },
     )))
 }
@@ -664,7 +670,14 @@ mod tests {
             get(serving(Some(Failure::Storage), &[]).await, "/anvil-row").await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(kind.as_deref(), Some("text/html; charset=utf-8"));
-        assert!(body.contains("could not be loaded"), "{body}");
+        // The site's error page, as a wrong address gets, with its header's "Log in".
+        for shown in [
+            "could not be loaded",
+            "<svg role=\"img\" aria-label=\"503\"",
+            "href=\"https://app.example.com/login\"",
+        ] {
+            assert!(body.contains(shown), "{shown} in {body}");
+        }
         assert!(!body.contains("password"), "{body}");
     }
 

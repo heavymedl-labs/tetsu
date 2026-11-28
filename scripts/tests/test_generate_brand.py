@@ -27,7 +27,7 @@ class TemplateSlotsTest(unittest.TestCase):
             self.assertIn(f"[animation-delay:{column * 45 + row * 15}ms]", classes)
 
     def test_one_slot_runs_hot_in_forge_orange_and_the_rest_take_the_text_color(self):
-        for word, frame, booked in [("tetsu", 0, 50), ("404", 1, 30)]:
+        for word, frame, booked in [("tetsu", 0, 50), ("404", 1, 30), ("403", 1, 32), ("503", 1, 34)]:
             classes = [c for _, _, c in rects(brand.template_slots(word, frame))]
             self.assertEqual(len(classes), booked, word)
             hot = [c for c in classes if "tetsu-hot" in c]
@@ -36,7 +36,7 @@ class TemplateSlotsTest(unittest.TestCase):
             self.assertTrue(all("fill-current" in c for c in classes if c not in hot), word)
 
     def test_open_cells_are_ghosts_inset_by_half_their_stroke_and_fill_the_rest_of_the_grid(self):
-        for word, frame, columns in [("tetsu", 0, 19), ("404", 1, 13)]:
+        for word, frame, columns in [("tetsu", 0, 19), ("404", 1, 13), ("403", 1, 13), ("503", 1, 13)]:
             ghosts = rects(brand.template_ghosts(word, frame))
             booked = rects(brand.template_slots(word, frame))
             self.assertTrue(all(c == "tetsu-ghost" for _, _, c in ghosts), word)
@@ -50,6 +50,10 @@ class TemplateSlotsTest(unittest.TestCase):
         rows = ["#.#.###.#.#", "#.#.#.#.#.#", "###.#.#.###", "..#.#.#...#", "..#.###...#"]
         drawn = {(c + 1, r) for r, row in enumerate(rows) for c, cell in enumerate(row) if cell == "#"}
         self.assertEqual(booked, drawn)
+
+    def test_a_first_letter_open_at_the_hot_slot_runs_hot_one_slot_up(self):
+        hot = [(x, y) for x, y, c in rects(brand.template_slots("503", 1)) if "tetsu-hot" in c]
+        self.assertEqual(hot, [(90.0, 0.0)])
 
     def test_the_committed_template_is_what_the_generator_writes(self):
         with tempfile.TemporaryDirectory() as scratch:

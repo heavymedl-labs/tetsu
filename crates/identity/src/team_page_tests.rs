@@ -186,7 +186,7 @@ async fn the_team_is_missing_for_those_who_may_not_see_it() {
     assert_eq!(location(&away), (303, Some(next)));
     let down = get(address, "/down/settings/team", &olu).await;
     assert_eq!(down.status, 503);
-    assert!(down.body.contains("Logging in is unavailable"));
+    assert!(down.body.contains("aria-label=\"503\""));
     assert!(crate::http_tests::reported(
         "could not show a business's page"
     ));

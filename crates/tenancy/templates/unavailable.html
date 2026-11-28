@@ -1,6 +1,2 @@
-{% extends "../../../web/templates/page.html" %}
-{% import "../../../web/templates/components.html" as ui %}
-{% block title %}Unavailable – Tetsu{% endblock %}
-{% block body %}{%
-    call ui::empty("503", "Unavailable", "This page could not be loaded just now. Try again in a minute.")
-  %}{% endcall %}{% endblock %}
+{#- A page or form storage could not answer just now gets the site's unavailable page. -#}
+{% extends "../../../web/templates/site_unavailable.html" %}

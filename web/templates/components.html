@@ -127,21 +127,6 @@
   <a href="{{ href }}" class="{% call button_style(false, small) %}{% endcall %}">{{ caller() }}</a>
 {% endmacro %}
 
-{#- A page that says why there is nothing to show, after HyperUI's empty content 1 (MIT). -#}
-{% macro empty(code, title, text) %}
-  <main class="flex flex-1 items-center justify-center p-6">
-    <div class="max-w-md text-center">
-      <div class="mx-auto inline-flex rounded-full border border-edge bg-surface p-3 text-muted">{%
-          call icon("frown")
-        %}{% endcall %}</div>
-      <p class="mt-6 font-mono text-xs tracking-widest text-accent uppercase">{{ code }}</p>
-      <div class="mt-2 text-3xl font-medium text-balance text-ink sm:text-4xl"><h1>{{ title }}</h1></div>
-      <div class="mt-4 text-pretty text-muted"><p>{{ text }}</p></div>
-      <div class="mt-8">{% call button("/") %}Go to Tetsu{% endcall %}</div>
-    </div>
-  </main>
-{% endmacro %}
-
 {#- A section of a page, at the page's width. A band or other backdrop the caller draws absolutely sits behind it,
     across the full width. Phones get a tighter rhythm, so a section spends its height
     on what it shows. Wider, its top clears the band its separator draws (art/figures.html) by 24px, and its foot

@@ -1,0 +1,7 @@
+{#- The site's unavailable page, for a page or form storage could not answer just now. -#}
+{% extends "../../../web/templates/site_error.html" %}
+{% import "../../../web/templates/error.html" as error %}
+{% block title %}Unavailable – Tetsu{% endblock %}
+{% block error %}{%
+    call error::shown("503", "Unavailable", "This page could not be loaded just now. Try again in a minute.")
+  %}{% endcall %}{% endblock %}

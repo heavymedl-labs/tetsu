@@ -469,6 +469,10 @@ struct NotFoundPage {
 struct RefusedPage {
     demo: bool,
     stylesheet: &'static str,
+    /// None, as on the not-found page: the person is on their realm's own host.
+    login: Option<&'static str>,
+    /// The radio the site footer's color scheme control checks, from the visitor's cookie (ADR-0070).
+    scheme: &'static str,
 }
 
 #[derive(Template)]
@@ -476,6 +480,10 @@ struct RefusedPage {
 struct UnavailablePage {
     demo: bool,
     stylesheet: &'static str,
+    /// None, as on the not-found page: the person is on their realm's own host.
+    login: Option<&'static str>,
+    /// The radio the site footer's color scheme control checks, from the visitor's cookie (ADR-0070).
+    scheme: &'static str,
 }
 
 struct Served<S> {
@@ -659,7 +667,7 @@ async fn login_page<S: LoginStore>(
             }
             shown
         }
-        Err(error) => unavailable_page(web, "could not show the login page", &error),
+        Err(error) => unavailable_page(web, &headers, "could not show the login page", &error),
     }
 }
 
@@ -701,7 +709,12 @@ async fn home<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) -> Re
     match served.admins.session(cookies(&headers)).await {
         Ok(Some(_)) => see_other(REALM.profile),
         Ok(None) => see_other(REALM.login),
-        Err(error) => unavailable_page(&served.web, "could not show an admin's page", &error),
+        Err(error) => unavailable_page(
+            &served.web,
+            &headers,
+            "could not show an admin's page",
+            &error,
+        ),
     }
 }
 
@@ -735,7 +748,7 @@ async fn security<S: LoginStore>(State(served): Shared<S>, headers: HeaderMap) -
     };
     shown(&served, &headers, viewer)
         .await
-        .unwrap_or_else(|error| unavailable_page(&served.web, what, &error))
+        .unwrap_or_else(|error| unavailable_page(&served.web, &headers, what, &error))
 }
 
 /// A person's Preferences (ADR-0095): the color scheme on this device, which the page's control keeps in its cookie.
@@ -766,7 +779,7 @@ async fn mailbox<S: LoginStore>(
         };
     let Ok(captured) = web.mailbox.captured().await else {
         let error = Error::Unavailable("mail's store failed; its log says why".into());
-        return unavailable_page(web, "could not show the mailbox", &error);
+        return unavailable_page(web, &headers, "could not show the mailbox", &error);
     };
     let now = SystemTime::now();
     page(&MailboxPage {
@@ -821,7 +834,12 @@ async fn seen<S: LoginStore>(
         Ok(Some(viewer)) if viewer.2.codes.unsaved() => Err(Refused::with(see_other(codes::CODES))),
         Ok(Some(viewer)) => Ok(viewer),
         Ok(None) => Err(Refused::with(see_other(&return_to(&REALM, back)))),
-        Err(error) => Err(Refused::with(unavailable_page(&served.web, what, &error))),
+        Err(error) => Err(Refused::with(unavailable_page(
+            &served.web,
+            headers,
+            what,
+            &error,
+        ))),
     }
 }
 
@@ -872,7 +890,12 @@ async fn elsewhere<S: LoginStore>(
         )
             .into_response(),
         Ok(None) => see_other(&return_to(&REALM, uri.path())),
-        Err(error) => unavailable_page(web, "could not answer an unknown admin path", &error),
+        Err(error) => unavailable_page(
+            web,
+            &headers,
+            "could not answer an unknown admin path",
+            &error,
+        ),
     }
 }
 
@@ -1291,17 +1314,19 @@ async fn logout<S: LoginStore>(
             see_other(&return_to(&REALM, query(&uri, "next").unwrap_or_default())),
         )
             .into_response(),
-        Err(error) => unavailable_page(&served.web, "could not log an admin out", &error),
+        Err(error) => unavailable_page(&served.web, &headers, "could not log an admin out", &error),
     }
 }
 
 /// A page that says logging in is unavailable just now, for a request a person made by following a link or posting
 /// a form, with the detail logged, never shown.
-fn unavailable_page(web: &Web, what: &str, error: &Error) -> Response {
+fn unavailable_page(web: &Web, headers: &HeaderMap, what: &str, error: &Error) -> Response {
     (web.report)(&format!("identity: {what}: {error}"));
     let unavailable = UnavailablePage {
         demo: web.demo,
         stylesheet: web.stylesheet,
+        login: None,
+        scheme: scheme_of(headers).as_str(),
     };
     (StatusCode::SERVICE_UNAVAILABLE, page(&unavailable)).into_response()
 }
@@ -1355,7 +1380,7 @@ async fn end_sessions<S: LoginStore>(
         Ok(Ending::Refused(check)) => {
             refused_form(&served, &from, &headers, REALM.end_sessions, check).await
         }
-        Err(error) => unavailable_page(web, "could not end an admin's sessions", &error),
+        Err(error) => unavailable_page(web, &headers, "could not end an admin's sessions", &error),
     }
 }
 
@@ -1406,7 +1431,9 @@ async fn form_session<S: LoginStore>(
     } = *posted;
     let form = field(body, "form").unwrap_or_default();
     match checking(served, headers, form).await {
-        Ok(ForChange::Acting(checked)) if at.gated => saved_first(served, checked, at.what).await,
+        Ok(ForChange::Acting(checked)) if at.gated => {
+            saved_first(served, headers, checked, at.what).await
+        }
         Ok(ForChange::Acting(checked)) => Ok(checked),
         Ok(ForChange::NoSession) => Err(Refused::with(see_other(&return_to(&REALM, at.back)))),
         Ok(ForChange::Refused(check)) => Err(Refused::with(
@@ -1414,6 +1441,7 @@ async fn form_session<S: LoginStore>(
         )),
         Err(error) => Err(Refused::with(unavailable_page(
             &served.web,
+            headers,
             at.what,
             &error,
         ))),
@@ -1423,13 +1451,19 @@ async fn form_session<S: LoginStore>(
 /// A checked session, for a staff member who has saved codes; one who has not is sent to save them (ADR-0097).
 async fn saved_first<S: LoginStore>(
     served: &Served<S>,
+    headers: &HeaderMap,
     checked: crate::CheckedSession,
     what: &'static str,
 ) -> Result<crate::CheckedSession, Refused> {
     match (served.codes)(served, checked.session()).await {
         Ok(codes) if codes.unsaved() => Err(Refused::with(see_other(codes::CODES))),
         Ok(_) => Ok(checked),
-        Err(error) => Err(Refused::with(unavailable_page(&served.web, what, &error))),
+        Err(error) => Err(Refused::with(unavailable_page(
+            &served.web,
+            headers,
+            what,
+            &error,
+        ))),
     }
 }
 
@@ -1443,16 +1477,23 @@ async fn refused_form<S: LoginStore>(
     check: FailedCheck,
 ) -> Response {
     match record_refused(served, from, headers, route, check).await {
-        Ok(()) => refused_page(&served.web),
-        Err(error) => unavailable_page(&served.web, "could not record a refused request", &error),
+        Ok(()) => refused_page(&served.web, headers),
+        Err(error) => unavailable_page(
+            &served.web,
+            headers,
+            "could not record a refused request",
+            &error,
+        ),
     }
 }
 
 /// The page a refused form gets, forbidden (`v5.0.0-3.5.1`).
-fn refused_page(web: &Web) -> Response {
+fn refused_page(web: &Web, headers: &HeaderMap) -> Response {
     let refused = RefusedPage {
         demo: web.demo,
         stylesheet: web.stylesheet,
+        login: None,
+        scheme: scheme_of(headers).as_str(),
     };
     (StatusCode::FORBIDDEN, page(&refused)).into_response()
 }

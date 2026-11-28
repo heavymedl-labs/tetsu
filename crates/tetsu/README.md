@@ -72,7 +72,7 @@ The site's templates:
 | Path | Holds |
 | --- | --- |
 | `site.html` | The head tags of Tetsu's own pages, around the shared header and footer (`web/templates/site_header.html`, `site_footer.html`), whose color scheme control (`scheme.html`) is the same `ui::scheme_control` macro each realm's Preferences page shows, labelled (ADR-0095) |
-| `not_found.html` | The site's not-found page, around the shared one (`web/templates/not_found.html`), which Tenancy also shows |
+| `not_found.html` | The site's not-found page, around the shared one (`web/templates/not_found.html`), which Tenancy also shows; it and the 403 and 503 pages draw their code with `web/templates/error.html` |
 | `home.html`, `home/` | The root page, which lists its sections, one file each |
 | `home/art/` | Each product picture on the root page, a drawing the formatter leaves as written (ADR-0083) |
 | `art/` | The wordmark and its booked slots (`brand.html`, shared with the hero board), the hero board, the figures, bands, and spot maps, drawn from rows of data where they can be, and the parts of the product pictures (`app.html`) |

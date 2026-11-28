@@ -857,7 +857,7 @@ async fn logged_in_changes_need_the_session_and_its_form_token() {
         refused.header("content-type"),
         Some("text/html; charset=utf-8")
     );
-    assert!(refused.body.contains("Not logged out"), "{}", refused.body);
+    assert!(refused.body.contains("Nothing changed"), "{}", refused.body);
     assert_eq!(
         get(address, PROFILE, &cookie).await.status,
         200,
@@ -877,6 +877,24 @@ async fn logged_in_changes_need_the_session_and_its_form_token() {
     );
 }
 
+/// A refused form gets the site's error page, as a wrong address does, in the visitor's color scheme.
+#[tokio::test]
+async fn a_refused_form_gets_the_sites_error_page() {
+    let (address, _database, cookie, form) = logged_in().await;
+    let dark = format!("{cookie}; theme=dark");
+    let refused = logout(address, "https://evil.example", &dark, &form).await;
+    assert_eq!(refused.status, 403);
+    shows(
+        &refused.body,
+        &[
+            "<title>Nothing changed – Tetsu</title>",
+            "aria-label=\"403\"",
+            "data-scheme=\"dark\"",
+            "Back to Tetsu",
+        ],
+    );
+}
+
 /// A failure of the server is unavailable to the browser, which learns nothing more, and logged.
 #[tokio::test]
 async fn failures_of_the_server_are_unavailable() {
@@ -891,12 +909,11 @@ async fn failures_of_the_server_are_unavailable() {
         (503, Some("no-store"))
     );
     as_db_admin(&database, &revoke("log_out(bytea, text)")).await;
-    let out = logout(address, ORIGIN, &cookie, &form).await;
+    let out = logout(address, ORIGIN, &format!("{cookie}; theme=light"), &form).await;
     assert_eq!(out.status, 503);
-    assert!(
-        out.body.contains("Logging in is unavailable"),
-        "{}",
-        out.body
+    shows(
+        &out.body,
+        &["Unavailable", "aria-label=\"503\"", "data-scheme=\"light\""],
     );
     as_db_admin(&database, &revoke("use_session(bytea, text)")).await;
     assert_eq!(get(address, "/", &cookie).await.status, 503);
@@ -1150,4 +1167,11 @@ async fn a_real_join_and_login_are_told_to_the_admin() {
         sent.iter()
             .all(|message| message.to().as_str() == "kurt@example.com")
     );
+}
+
+/// Asserts a page shows each of `shown`.
+fn shows(body: &str, shown: &[&str]) {
+    for shown in shown {
+        assert!(body.contains(shown), "{shown} in {body}");
+    }
 }

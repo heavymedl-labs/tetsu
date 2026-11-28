@@ -1,6 +1,11 @@
-{% extends "../../../web/templates/page.html" %}
-{% import "../../../web/templates/components.html" as ui %}
-{% block title %}Not logged out – Tetsu{% endblock %}
-{% block body %}{% call ui::empty("403", "Not logged out", "Nothing changed. Log out from your own page.") %}{%
-    endcall
-  %}{% endblock %}
+{#- A form refused, since it came from elsewhere or without its session's form token (`v5.0.0-3.5.1`). -#}
+{% extends "../../../web/templates/site_error.html" %}
+{% import "../../../web/templates/error.html" as error %}
+{% block title %}Nothing changed – Tetsu{% endblock %}
+{% block error %}{%
+    call error::shown(
+      "403",
+      "Nothing changed",
+      "Tetsu could not confirm this came from your own page. Go back and try again."
+    )
+  %}{% endcall %}{% endblock %}

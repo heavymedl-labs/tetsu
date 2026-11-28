@@ -299,7 +299,7 @@ async fn business_page<S: StaffStore>(
         Ok(Found::LoggedOut) => see_other(&return_to(&REALM, back)),
         Ok(Found::Unsaved) => see_other(super::codes::CODES),
         Ok(Found::Missing) => missing(web, headers),
-        Err(error) => unavailable_page(web, "could not show a business's page", &error),
+        Err(error) => unavailable_page(web, headers, "could not show a business's page", &error),
     }
 }
 
@@ -629,7 +629,9 @@ async fn acted<S: StaffStore>(served: &Served<S>, form: &Form<'_>, act: Act) -> 
     let (business, member) = match found {
         Ok(Some(found)) => found,
         Ok(None) => return missing(web, headers),
-        Err(error) => return unavailable_page(web, "could not change a business's team", &error),
+        Err(error) => {
+            return unavailable_page(web, headers, "could not change a business's team", &error);
+        }
     };
     let device = Device::from_user_agent(text(headers, &header::USER_AGENT));
     let actor = Actor::browser(Realm::Staff, Some(session.admin()), device);
@@ -642,7 +644,7 @@ async fn acted<S: StaffStore>(served: &Served<S>, form: &Form<'_>, act: Act) -> 
     };
     match asked.made(act).await {
         Ok(said) => see_other(&format!("{}?said={said}", team_of(&business.slug))),
-        Err(error) => unavailable_page(web, "could not change a business's team", &error),
+        Err(error) => unavailable_page(web, headers, "could not change a business's team", &error),
     }
 }
 

@@ -1,0 +1,9 @@
+{#- The site's error pages, whole: Tetsu's header and footer around the page's code drawn in booked slots
+    (error.html), so a wrong address, a refused form, and a page that could not load look the same wherever they
+    are. A page fills `title` and `error`. It reads `demo`, `stylesheet`, `login`, and `scheme`. -#}
+{% extends "../../../web/templates/page.html" %}
+{% block data_scheme %}{{ scheme }}{% endblock %}
+{% block color_scheme %}{% include "../../../web/templates/color_scheme.html" %}{% endblock %}
+{% block body %}{% include "../../../web/templates/site_header.html" %}
+  {% block error %}{% endblock %}{% endblock %}
+{% block footer %}{% include "../../../web/templates/site_footer.html" %}{% endblock %}
