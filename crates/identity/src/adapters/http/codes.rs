@@ -14,7 +14,6 @@ use crate::domain::{
 };
 use crate::ports::StaffStore;
 use axum::body::Bytes;
-use axum::http::header;
 use axum::routing::{get, post};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -112,13 +111,9 @@ async fn shown<S: StaffStore>(
         }),
         shell: Shell::of::<S>(web, headers, person, CODES),
     };
-    // The codes are the page's whole point, so no address of it leaves with a link.
-    let mut answer = page(&codes_page);
-    answer.headers_mut().insert(
-        header::REFERRER_POLICY,
-        header::HeaderValue::from_static("no-referrer"),
-    );
-    answer
+    // The admin pages' `same-origin` stands: `no-referrer` here would send this page's forms with `Origin: null`,
+    // which the origin check refuses, so no one could make codes or log out from it.
+    page(&codes_page)
 }
 
 /// A form the codes page posts.

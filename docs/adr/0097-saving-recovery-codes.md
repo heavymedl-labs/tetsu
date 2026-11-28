@@ -30,7 +30,7 @@ since ASVS and NIST accept a saved code that cannot be read back, and a person w
 - **The codes page is `/settings/recovery-codes`.** It shows ten codes in groups of five, five, five, four, and four,
   with Download, as `tetsu-recovery-codes.txt`, Copy, and Print, made in the browser from the page, since the server
   cannot read the codes again. A box saying they are saved, then Continue, saves the set. The page is never stored,
-  and sends no referrer.
+  and sends a referrer to Tetsu alone, as every admin page does, since without one its forms are refused.
 - **Making a set replaces the old one at once,** and a set not yet saved counts as none, so a person who leaves
   without saving is sent back to make another.
 - **Security shows how many codes are left and when the set was made,** with Make new codes after a fresh login.

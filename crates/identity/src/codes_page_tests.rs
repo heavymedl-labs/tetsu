@@ -104,7 +104,7 @@ async fn codes_are_made_and_shown_once() {
     let cookie = started(&database, OLU, true, 0).await;
     let before = get(address, CODES, &cookie).await;
     assert_eq!(before.status, 200);
-    assert_eq!(before.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(before.header("referrer-policy"), Some("same-origin"));
     assert_eq!(before.header("cache-control"), Some("no-store"));
     assert!(
         before
@@ -115,7 +115,7 @@ async fn codes_are_made_and_shown_once() {
     assert!(before.body.contains("Make my codes"));
     assert_eq!(codes_on(&before.body), Vec::<String>::new());
     let (cookie, _, made) = made_for_olu(address, &database).await;
-    assert_eq!(made.header("referrer-policy"), Some("no-referrer"));
+    assert_eq!(made.header("referrer-policy"), Some("same-origin"));
     let codes = codes_on(&made.body);
     assert_eq!(codes.len(), 10);
     for code in &codes {
