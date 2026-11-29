@@ -53,32 +53,37 @@ impl<M: Mailer + 'static> Consumer for Notices<M> {
                 Realm::Admin => NOTICE,
                 Realm::Staff => STAFF_NOTICE,
             };
-            let Some(row) = transaction
-                .query_opt(query, &[&account, &event.occurred_at])
-                .await?
-            else {
-                return Ok(());
-            };
-            // An address that cannot be read is a fault to try again; an account with none has no one to tell.
-            let Some(email) = row.try_get::<_, Option<String>>("email")? else {
-                return Ok(());
-            };
-            // Computed as text by the query, so it always reads.
-            let at: String = row.try_get("occurred").unwrap_or_default();
-            let happened = Happened {
-                at: &at,
-                device: &device,
-            };
+            // A staff member is told at every address the event reaches (ADR-0099), each keyed by its role, so a
+            // retry sends none twice whatever changed since.
+            let rows = transaction
+                .query(query, &[&account, &event.occurred_at])
+                .await?;
             let realm = realm.as_str();
-            let Some(message) = notice_message(notice, &email, &happened, &event.id) else {
-                tracing::warn!(
-                    account,
-                    realm,
-                    "identity: an account's address is not plain, so it gets no notices"
-                );
-                return Ok(());
-            };
-            sent(self.mailer.send(&message).await)
+            for row in &rows {
+                // Computed as text by the query, so it always reads.
+                let suffix: String = row.try_get("suffix").unwrap_or_default();
+                let key = format!("{}{suffix}", event.id);
+                // An address that cannot be read is a fault to try again; an account with none has no one to tell.
+                let Some(email) = row.try_get::<_, Option<String>>("email")? else {
+                    continue;
+                };
+                // Computed as text by the query, so it always reads.
+                let at: String = row.try_get("occurred").unwrap_or_default();
+                let happened = Happened {
+                    at: &at,
+                    device: &device,
+                };
+                let Some(message) = notice_message(notice, &email, &happened, &key) else {
+                    tracing::warn!(
+                        account,
+                        realm,
+                        "identity: an account's address is not plain, so it gets no notices"
+                    );
+                    continue;
+                };
+                sent(self.mailer.send(&message).await)?;
+            }
+            Ok(())
         })
     }
 }

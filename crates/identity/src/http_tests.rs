@@ -125,6 +125,8 @@ pub(crate) async fn serve_staff_posting<S: crate::ports::StaffStore + Send + Syn
 pub(crate) struct Posted {
     pub(crate) sent: Mutex<Vec<tetsu_kernel::Message>>,
     pub(crate) failing: std::sync::atomic::AtomicBool,
+    /// Whether Mail answers that it neither sent nor kept a message, as to an address off its allowlist.
+    pub(crate) withholding: std::sync::atomic::AtomicBool,
 }
 
 impl tetsu_kernel::Mailer for Posted {
@@ -136,10 +138,11 @@ impl tetsu_kernel::Mailer for Posted {
         if !failing {
             self.sent.lock().expect("records").push(message.clone());
         }
-        let answer = if failing {
-            Err(MailError::Unavailable)
-        } else {
-            Ok(tetsu_kernel::Delivery::Sent)
+        let withholding = self.withholding.load(std::sync::atomic::Ordering::SeqCst);
+        let answer = match (failing, withholding) {
+            (true, _) => Err(MailError::Unavailable),
+            (false, true) => Ok(tetsu_kernel::Delivery::Withheld),
+            (false, false) => Ok(tetsu_kernel::Delivery::Sent),
         };
         std::future::ready(answer)
     }
@@ -1130,7 +1133,7 @@ async fn a_disabled_admin_cannot_read_the_mailbox() {
 }
 
 /// A mailer that keeps what it is handed.
-struct Handed(Mutex<Vec<tetsu_kernel::Message>>);
+pub(crate) struct Handed(pub(crate) Mutex<Vec<tetsu_kernel::Message>>);
 
 impl tetsu_kernel::Mailer for Handed {
     fn send(
@@ -1140,6 +1143,17 @@ impl tetsu_kernel::Mailer for Handed {
         self.0.lock().expect("a lock").push(message.clone());
         std::future::ready(Ok(tetsu_kernel::Delivery::Sent))
     }
+}
+
+/// A dispatcher of Identity's notices over `database`, and the mailer that keeps what they hand it.
+pub(crate) async fn told(database: &TestDatabase) -> (tetsu_postgres::Dispatcher, Arc<Handed>) {
+    let mailer = Arc::new(Handed(Mutex::new(Vec::new())));
+    let pool = tetsu_postgres::pool(&database.as_app()).expect("a pool");
+    let dispatcher =
+        tetsu_postgres::Dispatcher::new(pool, &["identity"], vec![crate::notices(mailer.clone())])
+            .await
+            .expect("a dispatcher");
+    (dispatcher, mailer)
 }
 
 /// The events a real join and login record reach the notices as they expect them: the admin is told of the
@@ -1152,12 +1166,7 @@ async fn a_real_join_and_login_are_told_to_the_admin() {
         "UPDATE identity.admins SET email = 'kurt@example.com'",
     )
     .await;
-    let mailer = Arc::new(Handed(Mutex::new(Vec::new())));
-    let pool = tetsu_postgres::pool(&database.as_app()).expect("a pool");
-    let dispatcher =
-        tetsu_postgres::Dispatcher::new(pool, &["identity"], vec![crate::notices(mailer.clone())])
-            .await
-            .expect("a dispatcher");
+    let (dispatcher, mailer) = told(&database).await;
     dispatcher.deliver_due().await.expect("delivers");
     let sent = mailer.0.lock().expect("a lock").clone();
     let mut subjects: Vec<&str> = sent.iter().map(tetsu_kernel::Message::subject).collect();

@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-11-28
+- Amended the same day, with the maintainer's approval, after the fresh review: how the limit is kept, the code email's
+  key, confirming after the login ages, and which addresses each notice reaches
 
 ## Context
 
@@ -23,18 +25,20 @@ that ASVS caps an out-of-band code at ten minutes, bound to the request that mad
   `/settings/notification-address`, which their Security page links to with the address or "None". It must differ
   from their account's email, ignoring case. Owners must have one once the rule below applies; for others it is
   offered, as NIST asks.
-- **Setting it needs a passkey login within ten minutes,** as making recovery codes does (`v5.0.0-7.5.1`), and a
-  page without one asks for a login first.
+- **Asking for a code needs a passkey login within ten minutes,** as making recovery codes does (`v5.0.0-7.5.1`), and
+  a page without one asks for a login first. Typing the code does not: the session that asked may type it until the
+  code ends, so a login that ages while the email arrives does not waste the code.
 - **A six-digit code confirms it.** Tetsu emails a code from a secure random source to the new address, stores only
   its SHA-256 hash, and asks for it on the same page. It is good for ten minutes, once, for the session that asked,
   and for five wrong tries; then a new code is needed (`v5.0.0-6.5.1`, `v5.0.0-6.5.4`, `v5.0.0-6.5.5`,
   `v5.0.0-6.6.2`). A staff member has one code in play at a time, and a new request replaces it. Each staff member
-  may ask for five codes an hour, since each sends an email (`v5.0.0-6.6.3`).
+  may ask for five codes in any hour, counted over the hour before each request, since each sends an email
+  (`v5.0.0-6.6.3`). The email goes under a random key, never one made from the code.
 - **The address counts once confirmed,** replacing any earlier one. Removing it needs the same fresh login and no
   code.
-- **Each change sends a notice** to the account's email and to the address it replaces or removes, naming what
-  changed. From then on every staff notice, such as a new passkey or new recovery codes, goes to the account's email
-  and the confirmed notification address.
+- **Each change sends a notice** to the account's email, the address it confirms, and the address it replaces or
+  removes, as they were at the change however late the notice goes, naming what changed. Every other staff notice,
+  such as a new passkey or new recovery codes, goes to the account's email and the address confirmed when it is sent.
 - **Owners are sent to add one only once mail reaches real inboxes.** Until #151, the rule that an owner without a
   confirmed address is sent to add one, as recovery codes are (ADR-0097), is not built; #151 builds it, since before
   then no owner in production could read a code.
@@ -53,8 +57,11 @@ that ASVS caps an out-of-band code at ten minutes, bound to the request that mad
 
 ## Consequences
 
-- Identity gains the address on its staff, a table of pending codes, a rate limit kind, and the page; staff notices
-  gain a second recipient.
+- Identity gains the address on its staff, a table of pending codes that also counts the codes sent in the hour before
+  each request, and the page. Staff notices gain a second recipient, and a notice of a change goes to the addresses
+  that change reached, kept with its time, since an event never carries an address; how long they are kept is
+  [#22](https://github.com/heavymedl-labs/tetsu/issues/22)'s.
+- The code's email goes under a random key, never one made from the code, which has only a million values.
 - #151's acceptance gains the rule for owners, with its page tests.
 - Using the address in a recovery is [#113](https://github.com/heavymedl-labs/tetsu/issues/113)'s.
 

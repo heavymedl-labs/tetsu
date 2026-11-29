@@ -2,15 +2,19 @@
 
 use crate::browser::{Change, CheckedSession, ForChange, Logout, Origins};
 use crate::domain::{
-    Acceptance, Accepting, Account, AccountId, Actor, Addition, AdminSummary, Answer, BusinessId,
-    CODES_IN_SET, Ceremony, CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error,
-    FailedCheck, Fill, Invitation, InviteId, InviteToken, Issue, ListedSession, Login, MadeCodes,
-    Member, Membership, NewPasskey, NewStaffInvite, Permission, PersonName, RateLimit, Realm,
-    RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart,
-    SessionToken, Signer, StaffInvite, StaffIssue, Team, TeamChange, TeamInvite, TimeLeft,
+    Acceptance, Accepting, Account, AccountId, Actor, Addition, AddressAsked, AddressCode,
+    AddressConfirmed, AddressRemoved, AdminSummary, Answer, BusinessId, CODES_IN_SET, Ceremony,
+    CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck, Fill,
+    Invitation, InviteId, InviteToken, Issue, ListedSession, Login, MadeCodes, MailKey, Member,
+    Membership, NewPasskey, NewStaffInvite, NotificationAddress, Permission, PersonName, RateLimit,
+    Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
+    SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, Team, TeamChange, TeamInvite,
+    TimeLeft,
 };
 use crate::passkeys::RelyingParty;
-use crate::ports::{AdminDirectory, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore};
+use crate::ports::{
+    AddressStore, AdminDirectory, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore,
+};
 use tetsu_kernel::{Address, Requester};
 
 /// A realm's use cases over its store, in the realm the store names (ADR-0088). It offers nothing that reaches the
@@ -308,6 +312,101 @@ impl<S: CodeStore> Accounts<S> {
         actor: &Actor,
     ) -> Result<bool, Error> {
         self.store.save_codes(session, set, actor).await
+    }
+}
+
+/// What asking for a code to confirm an address came to: the code to email when one went out, with the key its email
+/// goes under, or why none did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AskedAddress {
+    Sent(AddressCode, MailKey),
+    /// The session has not proved a passkey within ten minutes.
+    Stale,
+    /// The address is the account's own email, or the one already confirmed.
+    Same,
+    /// Five codes went out this hour; the next may go after the wait.
+    Limited(std::time::Duration),
+}
+
+impl<S: AddressStore> Accounts<S> {
+    /// A live session's staff member's notification address, and the one a code is out for to this session
+    /// (ADR-0099).
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn notification_address(
+        &self,
+        session: &Session,
+    ) -> Result<NotificationAddress, Error> {
+        self.store.address(session).await
+    }
+
+    /// Asks to confirm `email` as the session's staff member's notification address, by a code from a secure random
+    /// source, of which only the hash is stored, for the session that asked. The code comes back only when one went
+    /// out, for the page to email (ADR-0099).
+    ///
+    /// # Errors
+    /// Fails if no secure random source can be read, or if storage fails.
+    pub async fn ask_address(
+        &self,
+        session: &Session,
+        email: &Address,
+        actor: &Actor,
+    ) -> Result<AskedAddress, Error> {
+        let code = AddressCode::generate(self.fill)?;
+        let key = MailKey::generate(self.fill)?;
+        let asked = self
+            .store
+            .ask_address(session, email, &code.hash(), actor)
+            .await?;
+        Ok(match asked {
+            AddressAsked::Sent => AskedAddress::Sent(code, key),
+            AddressAsked::Stale => AskedAddress::Stale,
+            AddressAsked::Same => AskedAddress::Same,
+            AddressAsked::Limited(wait) => AskedAddress::Limited(wait),
+        })
+    }
+
+    /// Confirms the address a code is out for, if `code` is it and the session is the one that asked (ADR-0099).
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn confirm_address(
+        &self,
+        session: &Session,
+        code: &AddressCode,
+        actor: &Actor,
+    ) -> Result<AddressConfirmed, Error> {
+        self.store
+            .confirm_address(session, &code.hash(), actor)
+            .await
+    }
+
+    /// Removes the session's staff member's notification address, for a session that proved a passkey within ten
+    /// minutes, and says what came of it (ADR-0099).
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn remove_address(
+        &self,
+        session: &Session,
+        actor: &Actor,
+    ) -> Result<AddressRemoved, Error> {
+        self.store.remove_address(session, actor).await
+    }
+
+    /// Takes back `code`, which the session was given but which could not be emailed, so the page offers no field for
+    /// it; it still counts against the hour, as a send whose outcome is unknown may have arrived (ADR-0099).
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn withdraw_code(
+        &self,
+        session: &Session,
+        code: &AddressCode,
+        actor: &Actor,
+    ) -> Result<(), Error> {
+        self.store.withdraw_code(session, &code.hash(), actor).await
     }
 }
 

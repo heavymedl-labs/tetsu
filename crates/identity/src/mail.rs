@@ -3,7 +3,7 @@
 use askama::Template;
 use tetsu_kernel::{Address, Message};
 
-use crate::domain::{InviteToken, Role, to_hex};
+use crate::domain::{AddressCode, InviteToken, MailKey, Role, to_hex};
 
 const INVITE_SUBJECT: &str = "Your invite to Tetsu";
 
@@ -85,6 +85,42 @@ pub fn staff_invite_message(
     )
 }
 
+const ADDRESS_CODE_SUBJECT: &str = "Your Tetsu code";
+
+#[derive(Template)]
+#[template(path = "mail/address_code.txt")]
+struct AddressCodeText<'a> {
+    code: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "mail/address_code.html")]
+struct AddressCodeHtml<'a> {
+    subject: &'a str,
+    code: &'a str,
+}
+
+/// The code that confirms `to` as a notification address (ADR-0099), under `key`, which is random, never the code or
+/// its hash, and never kept for the mailbox, where an operator could read it, as an invite is not.
+#[must_use]
+pub fn address_code_message(to: Address, code: &AddressCode, key: MailKey) -> Option<Message> {
+    let key = format!("address-code:{}", key.to_hex());
+    let code = code.as_str();
+    AddressCodeText { code }
+        .render()
+        .ok()
+        .zip(
+            AddressCodeHtml {
+                subject: ADDRESS_CODE_SUBJECT,
+                code,
+            }
+            .render()
+            .ok(),
+        )
+        .and_then(|(text, html)| Message::new(to, ADDRESS_CODE_SUBJECT, &text, &html, &key))
+        .map(Message::never_kept)
+}
+
 /// What a notice tells an account's owner of, by the event that records it (ADR-0074).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Notice {
@@ -92,6 +128,10 @@ pub(crate) enum Notice {
     Passkey,
     /// A staff member's new recovery codes, which replace any they had (ADR-0041, ADR-0097).
     Codes,
+    /// A staff member's notification address, confirmed or replaced (ADR-0099).
+    Address,
+    /// A staff member's notification address, removed (ADR-0099).
+    AddressRemoved,
 }
 
 impl Notice {
@@ -102,6 +142,8 @@ impl Notice {
             // Joining stores the admin's first passkey, so it is told like any other.
             "identity.passkey_added" | "identity.invite_redeemed" => Some(Self::Passkey),
             "identity.recovery_codes_made" => Some(Self::Codes),
+            "identity.address_confirmed" => Some(Self::Address),
+            "identity.address_removed" => Some(Self::AddressRemoved),
             _ => None,
         }
     }
@@ -111,6 +153,8 @@ impl Notice {
             Self::Login => "New login to your Tetsu account",
             Self::Passkey => "A passkey was added to your Tetsu account",
             Self::Codes => "New recovery codes for your Tetsu account",
+            Self::Address => "A notification address was set on your Tetsu account",
+            Self::AddressRemoved => "The notification address was removed from your Tetsu account",
         }
     }
 
@@ -119,6 +163,8 @@ impl Notice {
             Self::Login => "You logged in to Tetsu",
             Self::Passkey => "A passkey was added to your Tetsu account",
             Self::Codes => "New recovery codes were made for your Tetsu account",
+            Self::Address => "A new notification address was set on your Tetsu account",
+            Self::AddressRemoved => "The notification address was removed from your Tetsu account",
         }
     }
 }
@@ -181,6 +227,29 @@ mod tests {
 
     fn token(text: &str) -> InviteToken {
         InviteToken::parse(text).unwrap()
+    }
+
+    /// The code email carries the code in both bodies and no link, under a random key, never one made from the code,
+    /// and is never kept.
+    #[test]
+    fn an_address_code_email_carries_its_code() {
+        let code = AddressCode::parse("042137").unwrap();
+        let key = MailKey::generate(|bytes| {
+            bytes.fill(0xab);
+            Ok(())
+        })
+        .unwrap();
+        let message =
+            address_code_message(Address::parse("mae@home.example").unwrap(), &code, key).unwrap();
+        assert_eq!(message.to().as_str(), "mae@home.example");
+        assert_eq!(message.subject(), "Your Tetsu code");
+        assert!(message.text().contains(" is 042137. "));
+        assert!(message.html().contains("<strong>042137</strong>"));
+        assert!(!message.text().contains("http"));
+        assert!(!message.html().contains("href"));
+        assert_eq!(message.key(), format!("address-code:{}", "ab".repeat(16)));
+        assert_eq!(format!("{key:?}"), "MailKey(hidden)");
+        assert!(!message.may_be_kept());
     }
 
     #[test]

@@ -5,19 +5,16 @@
 //! the ten minutes after joining; otherwise the page asks the person to log in again.
 
 use super::{
-    Codes, Extension, HeaderMap, IntoResponse, MethodRouter, Posted, REALM, Response, Served,
-    Shared, Shell, State, Template, browser, field, fresh, page, refused_form, return_to,
-    see_other, unavailable_page, viewer,
+    Codes, HeaderMap, Posted, REALM, Response, Served, Shared, Shell, State, Template, browser,
+    field, fresh, page, refused_form, return_to, see_other, unavailable_page, viewer,
 };
 use crate::domain::{
     CODES_IN_SET, CodeSet, FailedCheck, MadeCodes, RecoveryCode, Session, SessionId,
 };
 use crate::ports::StaffStore;
-use axum::body::Bytes;
-use axum::routing::{get, post};
+use axum::routing::get;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use tetsu_kernel::Requester;
 
 /// The codes page, where making a set posts too.
 pub(super) const CODES: &str = "/settings/recovery-codes";
@@ -33,9 +30,9 @@ pub(super) fn routes<S: StaffStore + Send + Sync + 'static>() -> axum::Router<Ar
     axum::Router::new()
         .route(
             CODES,
-            get(codes_page::<S>).merge(form_route::<S>(Step::Make)),
+            get(codes_page::<S>).merge(super::form_route::<S, _>(Step::Make)),
         )
-        .route(SAVE, form_route::<S>(Step::Save))
+        .route(SAVE, super::form_route::<S, _>(Step::Save))
 }
 
 /// A staff member's set of codes, for their pages to read (ADR-0097).
@@ -135,40 +132,28 @@ impl Step {
     }
 }
 
-fn form_route<S: StaffStore + Send + Sync + 'static>(step: Step) -> MethodRouter<Arc<Served<S>>> {
-    post(
-        move |State(served): Shared<S>,
-              Extension(from): Extension<Requester>,
-              headers: HeaderMap,
-              body: Bytes| async move {
-            let form = Posted {
-                from: &from,
-                headers: &headers,
-                body: &body,
-            };
-            stepped(&served, &form, step).await
-        },
-    )
-}
+impl<S: StaffStore + Send + Sync + 'static> super::FormStep<S> for Step {
+    fn at(self) -> super::FormRoute<'static> {
+        super::FormRoute {
+            route: self.route(),
+            back: CODES,
+            what: "could not change a person's codes",
+            gated: false,
+        }
+    }
 
-/// A codes page form: checked as every change is, so a request from elsewhere or without its session's form token
-/// is refused, and one whose session has ended goes to log in. Making answers with the page showing the new set;
-/// saving goes to Security once the set is saved, and back here otherwise.
-async fn stepped<S: StaffStore>(served: &Served<S>, form: &Posted<'_>, step: Step) -> Response {
-    let at = super::FormRoute {
-        route: step.route(),
-        back: CODES,
-        what: "could not change a person's codes",
-        gated: false,
-    };
-    let checked = match super::form_session(served, form, &at).await {
-        Ok(checked) => checked,
-        Err(answer) => return answer.into_response(),
-    };
-    let session = checked.session();
-    match step {
-        Step::Make => make(served, form.headers, session).await,
-        Step::Save => save(served, form, session).await,
+    /// Making answers with the page showing the new set; saving goes to Security once the set is saved, and back
+    /// here otherwise.
+    fn answer<'a>(
+        self,
+        served: &'a Served<S>,
+        form: &'a Posted<'a>,
+        session: &'a Session,
+    ) -> super::Answering<'a> {
+        match self {
+            Self::Make => Box::pin(make(served, form.headers, session)),
+            Self::Save => Box::pin(save(served, form, session)),
+        }
     }
 }
 

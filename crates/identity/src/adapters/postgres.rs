@@ -12,15 +12,17 @@ use tokio_postgres::Row;
 use tokio_postgres::types::{FromSql, ToSql};
 
 use crate::domain::{
-    Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, CeremonyKind,
-    CodeSet, Disabling, Ending, Error, FailedCheck, HeldPasskey, Invitation, InviteId, Invitee,
-    Issue, ListedSession, Login, Member, Membership, NewPasskey, NewStaffInvite, OpenInvite,
-    PersonName, RateLimit, Realm, Redemption, Refusal, Removal, Role, RoleChange, Session,
-    SessionId, SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange,
-    TeamInvite, TeamMember, TimeLeft,
+    Acceptance, Account, AccountId, Actor, Addition, AddressAsked, AddressConfirmed,
+    AddressRemoved, AdminSummary, BusinessId, CeremonyKind, CodeSet, Disabling, Ending, Error,
+    FailedCheck, HeldPasskey, Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member,
+    Membership, NewPasskey, NewStaffInvite, NotificationAddress, OpenInvite, PersonName, RateLimit,
+    Realm, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart,
+    Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite, TeamMember,
+    TimeLeft,
 };
 use crate::ports::{
-    AdminDirectory, AdminStore, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore,
+    AddressStore, AdminDirectory, AdminStore, CodeStore, LoginStore, StaffDirectory, StaffStore,
+    TeamStore,
 };
 use crate::use_cases::Accounts;
 
@@ -154,6 +156,10 @@ pub static MIGRATIONS: LazyLock<Vec<Migration>> = LazyLock::new(|| {
             version: 22,
             sql: include_str!("../../migrations/0022_staff_last_seen.sql"),
         },
+        Migration {
+            version: 23,
+            sql: include_str!("../../migrations/0023_staff_notification_address.sql"),
+        },
     ]
 });
 /// Identity's schema, which names the role its transactions act as (ADR-0042).
@@ -172,6 +178,11 @@ const STAFF_ACCEPT_INVITE: &str = include_str!("../../sql/staff_accept_invite.sq
 const STAFF_BUSINESS: &str = include_str!("../../sql/staff_business.sql");
 const STAFF_ROLE: &str = include_str!("../../sql/staff_role.sql");
 const STAFF_BUSINESSES: &str = include_str!("../../sql/staff_businesses.sql");
+const STAFF_ADDRESS: &str = include_str!("../../sql/staff_address.sql");
+const STAFF_ASK_ADDRESS: &str = include_str!("../../sql/staff_ask_address.sql");
+const STAFF_CONFIRM_ADDRESS: &str = include_str!("../../sql/staff_confirm_address.sql");
+const STAFF_REMOVE_ADDRESS: &str = include_str!("../../sql/staff_remove_address.sql");
+const STAFF_WITHDRAW_CODE: &str = include_str!("../../sql/staff_withdraw_code.sql");
 const STAFF_TEAM: &str = include_str!("../../sql/staff_team.sql");
 const STAFF_OPEN_INVITES: &str = include_str!("../../sql/staff_open_invites.sql");
 const STAFF_INVITE_FROM: &str = include_str!("../../sql/staff_invite_from.sql");
@@ -1335,6 +1346,192 @@ impl TeamStore for PostgresStaff {
             .query(ADMIT, &[&"staff_invite", &key.as_slice()])
             .await?;
         wait_in(&rows)
+    }
+}
+
+impl AddressStore for PostgresStaff {
+    async fn address(&self, session: &Session) -> Result<NotificationAddress, Error> {
+        let staff = session.admin().get();
+        let rows = self
+            .query(STAFF_ADDRESS, &[&session.hash.as_slice(), &staff])
+            .await?;
+        rows.first()
+            .map_or(Ok(NotificationAddress::default()), notification_from)
+    }
+
+    async fn ask_address(
+        &self,
+        session: &Session,
+        email: &Address,
+        hash: &[u8; 32],
+        actor: &Actor,
+    ) -> Result<AddressAsked, Error> {
+        let staff = session.admin().get();
+        let parameters: [&(dyn ToSql + Sync); 4] = [
+            &session.hash.as_slice(),
+            &staff,
+            &email.as_str(),
+            &hash.as_slice(),
+        ];
+        let asked = self
+            .decided(Place::Module, STAFF_ASK_ADDRESS, &parameters, |rows| {
+                let asked = asked_from(rows)?;
+                let reason = match asked {
+                    AddressAsked::Sent => None,
+                    AddressAsked::Stale => Some("stale"),
+                    AddressAsked::Same => Some("same"),
+                    AddressAsked::Limited(_) => Some("limited"),
+                };
+                let payload = naming(Realm::Staff, staff, json!({}));
+                Ok((
+                    Some(asked),
+                    Some(reasoned(
+                        "identity.address_code_sent",
+                        actor,
+                        reason,
+                        payload,
+                    )),
+                ))
+            })
+            .await?;
+        asked.ok_or_else(answered_nothing)
+    }
+
+    async fn confirm_address(
+        &self,
+        session: &Session,
+        hash: &[u8; 32],
+        actor: &Actor,
+    ) -> Result<AddressConfirmed, Error> {
+        let staff = session.admin().get();
+        let parameters: [&(dyn ToSql + Sync); 3] =
+            [&session.hash.as_slice(), &staff, &hash.as_slice()];
+        let confirmed = self
+            .decided(Place::Module, STAFF_CONFIRM_ADDRESS, &parameters, |rows| {
+                let confirmed = confirmed_from(rows)?;
+                let (reason, replaced) = match confirmed {
+                    AddressConfirmed::Confirmed { replaced } => (None, replaced),
+                    AddressConfirmed::Wrong => (Some("wrong"), false),
+                    AddressConfirmed::Spent => (Some("spent"), false),
+                };
+                let payload = naming(Realm::Staff, staff, json!({ "replaced": replaced }));
+                Ok((
+                    Some(confirmed),
+                    Some(reasoned(
+                        "identity.address_confirmed",
+                        actor,
+                        reason,
+                        payload,
+                    )),
+                ))
+            })
+            .await?;
+        confirmed.ok_or_else(answered_nothing)
+    }
+
+    async fn remove_address(
+        &self,
+        session: &Session,
+        actor: &Actor,
+    ) -> Result<AddressRemoved, Error> {
+        let staff = session.admin().get();
+        let parameters: [&(dyn ToSql + Sync); 2] = [&session.hash.as_slice(), &staff];
+        let removed = self
+            .decided(Place::Module, STAFF_REMOVE_ADDRESS, &parameters, |rows| {
+                let removed = removed_from(rows)?;
+                let reason = match removed {
+                    AddressRemoved::Removed => None,
+                    AddressRemoved::Stale => Some("stale"),
+                    AddressRemoved::Absent => Some("absent"),
+                };
+                let payload = naming(Realm::Staff, staff, json!({}));
+                Ok((
+                    Some(removed),
+                    Some(reasoned("identity.address_removed", actor, reason, payload)),
+                ))
+            })
+            .await?;
+        removed.ok_or_else(answered_nothing)
+    }
+
+    async fn withdraw_code(
+        &self,
+        session: &Session,
+        hash: &[u8; 32],
+        actor: &Actor,
+    ) -> Result<(), Error> {
+        let staff = session.admin().get();
+        let parameters: [&(dyn ToSql + Sync); 3] =
+            [&session.hash.as_slice(), &staff, &hash.as_slice()];
+        self.decided(Place::Module, STAFF_WITHDRAW_CODE, &parameters, |rows| {
+            let withdrawn = answered(rows, "withdrawn")?.unwrap_or(false);
+            let outcome = if withdrawn { "changed" } else { "unchanged" };
+            let payload = naming(Realm::Staff, staff, json!({}));
+            Ok((
+                Some(()),
+                Some(event(
+                    "identity.address_code_withdrawn",
+                    actor,
+                    outcome,
+                    payload,
+                )),
+            ))
+        })
+        .await
+        .map(drop)
+    }
+}
+
+/// What removing an address came to, as storage answers it; an answer it never gives is a storage failure.
+fn removed_from(rows: &[Row]) -> Result<AddressRemoved, Error> {
+    let row = rows.first().ok_or_else(answered_nothing)?;
+    let outcome: String = column(row, "removed")?;
+    match outcome.as_str() {
+        "removed" => Ok(AddressRemoved::Removed),
+        "stale" => Ok(AddressRemoved::Stale),
+        "none" => Ok(AddressRemoved::Absent),
+        _ => Err(Error::Storage(format!(
+            "removing an address answered {outcome:?}"
+        ))),
+    }
+}
+
+/// A staff member's address, as storage answers it.
+fn notification_from(row: &Row) -> Result<NotificationAddress, Error> {
+    Ok(NotificationAddress {
+        email: column(row, "email")?,
+        pending: column(row, "pending")?,
+    })
+}
+
+/// What asking for a code came to, as storage answers it; an answer it never gives is a storage failure.
+fn asked_from(rows: &[Row]) -> Result<AddressAsked, Error> {
+    let row = rows.first().ok_or_else(answered_nothing)?;
+    let outcome: String = column(row, "outcome")?;
+    match outcome.as_str() {
+        "sent" => Ok(AddressAsked::Sent),
+        "stale" => Ok(AddressAsked::Stale),
+        "same" => Ok(AddressAsked::Same),
+        "limited" => wait_in(rows).map(|wait| AddressAsked::Limited(wait.unwrap_or_default())),
+        _ => Err(Error::Storage(format!(
+            "asking for a code answered {outcome:?}"
+        ))),
+    }
+}
+
+/// What typing a code came to, as storage answers it; an answer it never gives is a storage failure.
+fn confirmed_from(rows: &[Row]) -> Result<AddressConfirmed, Error> {
+    let row = rows.first().ok_or_else(answered_nothing)?;
+    let outcome: String = column(row, "outcome")?;
+    match outcome.as_str() {
+        "confirmed" => Ok(AddressConfirmed::Confirmed {
+            replaced: column(row, "replaced")?,
+        }),
+        "wrong" => Ok(AddressConfirmed::Wrong),
+        "spent" => Ok(AddressConfirmed::Spent),
+        _ => Err(Error::Storage(format!(
+            "typing a code answered {outcome:?}"
+        ))),
     }
 }
 
@@ -2755,6 +2952,42 @@ mod tests {
         let bad = selected(&client, &["1"], &["staff_id"]).await;
         assert!(storage_failure(team_from(&bad, &[])));
         assert!(storage_failure(team_from(&[], &bad)));
+    }
+
+    /// An address's answer of the wrong type, or one Identity's database never gives, is a storage failure, never a
+    /// guess; so is no row where one is always answered.
+    #[tokio::test]
+    async fn an_address_answer_of_the_wrong_type_is_a_storage_failure() {
+        let (pool, _database) = support::migrated().await;
+        let client = pool.get().await.expect("a connection");
+        for (at, wrong) in ["1", "1"].into_iter().enumerate() {
+            let mut values = ["'a@b.example'::text", "NULL::text"];
+            values[at] = wrong;
+            let rows = selected(&client, &values, &["email", "pending"]).await;
+            assert!(storage_failure(notification_from(&rows[0])), "{at}");
+        }
+        assert!(storage_failure(asked_from(&[])));
+        assert!(storage_failure(removed_from(&[])));
+        assert!(storage_failure(confirmed_from(&[])));
+        for (outcome, wait) in [
+            ("1", "NULL::bigint"),
+            ("'odd'::text", "NULL::bigint"),
+            ("'limited'::text", "'1'::text"),
+        ] {
+            let rows = selected(&client, &[outcome, wait], &["outcome", "wait"]).await;
+            assert!(storage_failure(asked_from(&rows)), "{outcome} {wait}");
+        }
+        for (outcome, replaced) in [
+            ("1", "false"),
+            ("'odd'::text", "false"),
+            ("'confirmed'::text", "1"),
+        ] {
+            let rows = selected(&client, &[outcome, replaced], &["outcome", "replaced"]).await;
+            assert!(
+                storage_failure(confirmed_from(&rows)),
+                "{outcome} {replaced}"
+            );
+        }
     }
 
     /// A staff invite's answer of the wrong type, in any column, is a storage failure, never a guess.

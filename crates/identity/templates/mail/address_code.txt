@@ -1,0 +1,7 @@
+Hello,
+
+Your code to confirm this address for notices from Tetsu is {{ code }}. It works once, for 10 minutes.
+
+If you didn't ask for it, ignore this email: nothing changes unless the code is typed on Tetsu.
+
+Tetsu

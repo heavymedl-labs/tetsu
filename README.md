@@ -26,7 +26,7 @@ business is a tenant, isolated in the database itself, and industries add only w
   from a one-time invite link and log in with it; staff accept an invite to another business by logging in. Staff hold
   one of four roles at each business, and its owners and managers invite, change, and remove staff on its Team page,
   which says when each was last seen. Staff at several businesses switch between them by link.
-  Staff save ten recovery codes before using their pages. Sessions are server-side, and their tokens and codes are
+  Staff save ten recovery codes before using their pages, and may confirm a second email for security notices. Sessions are server-side, and their tokens and codes are
   stored only as hashes
 - **Domain events:** delivered once through an outbox, retried, and logged when they stop
 - **Mail:** admins' and staff's invites and notices, sent by SMTP to listed addresses and otherwise kept for a mailbox page

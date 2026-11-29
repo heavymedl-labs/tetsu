@@ -55,11 +55,7 @@
         <button type="submit" class="{% call shared::button_style(false, true) %}{% endcall %}">Make my codes</button>
       </form>
     {%- else %}
-      <p class="mt-4 max-w-prose text-mini text-pretty text-muted">To make your codes, log in again.</p>
-      <form method="post" action="{{ again }}" class="mt-4">
-        <input type="hidden" name="form" value="{{ form }}">
-        <button type="submit" class="{% call shared::button_style(false, true) %}{% endcall %}">Log in again</button>
-      </form>
+      {% call shared::log_in_again("To make your codes, log in again.", again, form) %}{% endcall %}
     {%- endif %}
   {%- endif %}
 {% endblock %}

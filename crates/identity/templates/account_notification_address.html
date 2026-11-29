@@ -1,0 +1,79 @@
+{#- A staff member's notification address (ADR-0041, ADR-0099): the address notices also reach, or none; after a
+    fresh login, a form that emails a code to a new address, and a form to remove the address, otherwise a login
+    again, unless a code is out, which logging out would waste; and, while a code is out to this session, a form to
+    type it, which needs no fresh login. A note says what the last form came to, and the field it is about points to
+    it. -#}
+{% extends "account_shell.html" %}
+{% import "../../../web/templates/components.html" as shared %}
+{% block title %}Notification address – Tetsu{% endblock %}
+{% block content %}
+  <h1 class="text-2xl font-medium text-balance text-ink">Notification address</h1>
+  <p class="mt-2 max-w-prose text-mini text-pretty text-muted"
+  >A second email for security notices, such as a new passkey or a recovery, so you hear of one even if your account's
+    inbox is not yours to read.</p>
+  {%- if let Some(said) = said %}
+    {% call shared::said_note(said) %}{% endcall %}
+  {%- endif %}
+  <div class="mt-6 max-w-md {% call shared::settings_card_style() %}{% endcall %}">
+    {%- if let Some(email) = email %}
+      {% call shared::settings_row(email, "Gets your notices") %}{% if fresh %}<form
+            method="post"
+            action="{{ base }}/settings/notification-address/remove"
+          >
+            <input type="hidden" name="form" value="{{ form }}"><button
+              type="submit"
+              class="{% call shared::quiet_button_style(false) %}{% endcall %}"
+            >Remove</button></form>{% endif %}{% endcall %}
+    {%- else %}
+      {% call shared::settings_row("None", "Notices reach only your account's email") %}{% endcall %}
+    {%- endif %}
+  </div>
+  {%- if let Some(pending) = pending %}
+    <form
+      method="post"
+      action="{{ base }}/settings/notification-address/confirm"
+      class="mt-6 flex max-w-md flex-col gap-2"
+    >
+      <input type="hidden" name="form" value="{{ form }}">
+      <label for="code" class="break-words {% call shared::field_label_style() %}{% endcall %}">Code sent to {{
+          pending
+        }}</label>
+      <div class="flex gap-2">
+        <input
+          id="code"
+          name="code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          pattern="[0-9 ]{6,11}"
+          required
+          {% if wrong_code %}aria-invalid="true" aria-describedby="tetsu-said"{% endif %}
+          class="min-w-0 flex-1 font-mono {% call shared::field_style() %}{% endcall %}"
+        >
+        <button type="submit" class="{% call shared::button_style(false, true) %}{% endcall %}">Confirm</button>
+      </div>
+    </form>
+  {%- endif %}
+  {%- if fresh %}
+    <form method="post" action="{{ base }}/settings/notification-address" class="mt-6 flex max-w-md flex-col gap-2">
+      <input type="hidden" name="form" value="{{ form }}">
+      <label for="email" class="{% call shared::field_label_style() %}{% endcall %}">{% if email.is_some() %}New
+          address{% else %}Address{% endif %}</label>
+      <div class="flex gap-2">
+        <input
+          id="email"
+          name="email"
+          type="email"
+          autocomplete="off"
+          required
+          {% if invalid_email %}aria-invalid="true" aria-describedby="tetsu-said"{% endif %}
+          maxlength="254"
+          spellcheck="false"
+          class="min-w-0 flex-1 {% call shared::field_style() %}{% endcall %}"
+        >
+        <button type="submit" class="{% call shared::button_style(true, true) %}{% endcall %}">Send code</button>
+      </div>
+    </form>
+  {%- else if pending.is_none() %}
+    {% call shared::log_in_again("To change where notices go, log in again.", again, form) %}{% endcall %}
+  {%- endif %}
+{% endblock %}

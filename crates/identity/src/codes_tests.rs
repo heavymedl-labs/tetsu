@@ -37,8 +37,8 @@ pub(crate) async fn started(
 }
 
 /// The session a cookie names, as a request would find it.
-async fn session_in(
-    staff: &Accounts<impl CodeStore + crate::ports::LoginStore>,
+pub(crate) async fn session_in(
+    staff: &Accounts<impl crate::ports::LoginStore>,
     cookie: &str,
 ) -> Session {
     staff
@@ -73,7 +73,7 @@ async fn stored(database: &TestDatabase, staff: i64) -> Vec<String> {
 }
 
 /// Each event of a kind's payload, oldest first, from Tetsu's record.
-async fn events(database: &TestDatabase, kind: &str) -> Vec<Value> {
+pub(crate) async fn events(database: &TestDatabase, kind: &str) -> Vec<Value> {
     let client = connect(database).await.expect("connects");
     let rows = client
         .query(

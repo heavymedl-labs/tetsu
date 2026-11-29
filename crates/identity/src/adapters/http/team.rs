@@ -8,8 +8,7 @@ use axum::extract::Path;
 
 use super::{
     Accounts, Group, HeaderMap, Person, Place, REALM, Response, Served, Shared, Shell, State,
-    StatusCode, Template, Uri, Web, ago, field, page, query, return_to, see_other, text,
-    unavailable_page,
+    StatusCode, Template, Uri, Web, ago, page, query, return_to, see_other, text, unavailable_page,
 };
 use super::{Bytes, Extension, IntoResponse, MethodRouter, NotFoundPage, scheme_of};
 use crate::domain::Team;
@@ -464,10 +463,7 @@ mod tests {
 /// What the page says for what a change came to, by the word its address carries; none for any other word, so the
 /// address never puts text of its own on the page.
 fn saying(said: &str) -> Option<&'static str> {
-    SAYINGS
-        .iter()
-        .find(|(word, _)| *word == said)
-        .map(|(_, sentence)| *sentence)
+    super::said_in(&SAYINGS, said)
 }
 
 /// Each word a change's answer carries, and the sentence the page says for it.
@@ -664,8 +660,7 @@ struct Asked<'a, S> {
 impl<S: StaffStore> Asked<'_, S> {
     /// A form field's value, decoded as browsers encode a form: `+` for a space, and percent escapes.
     fn value(&self, name: &str) -> Option<String> {
-        let raw = field(self.body, name)?;
-        tetsu_kernel::percent_decoded(&raw.replace('+', " "))
+        super::typed(self.body, name)
     }
 
     fn role(&self, name: &str) -> Option<Role> {
@@ -748,11 +743,8 @@ impl<S: StaffStore> Asked<'_, S> {
         let web = &self.served.web;
         let link = format!("{}{}#{}", web.links, REALM.join, token.to_text());
         let message = staff_invite_message(email, &self.business.name, role, &link, &token);
-        let sent = match message {
-            Some(message) => web.post.post(&message).await.is_ok(),
-            None => false,
-        };
-        Ok(if sent { "sent" } else { "unsent" })
+        // A withheld invite reads as sent, so the page says nothing of an address Mail may not reach (ADR-0096).
+        Ok(super::posted(web, message, "sent").await)
     }
 }
 

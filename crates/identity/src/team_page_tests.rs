@@ -20,7 +20,7 @@ const MAE_AT_OAK: &str =
 const FIREFOX: &str = "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0";
 
 /// The team's pages served, with what they email recorded, over the team's database.
-async fn serving() -> (SocketAddr, TestDatabase, Arc<Posted>) {
+pub(crate) async fn serving() -> (SocketAddr, TestDatabase, Arc<Posted>) {
     let (staff, database) = team().await;
     let posted = Arc::new(Posted::default());
     (
@@ -339,11 +339,20 @@ async fn an_invite_emails_its_link() {
     assert_eq!(number(&database, kais).await, 1);
     let shown = get(address, &said("sent"), &cookie).await;
     assert!(
-        shown.body.contains("<p role=\"status\" class=\"mt-6"),
+        shown.body.contains(r#"id="tetsu-said" role="status""#),
         "{}",
         shown.body
     );
     assert!(shown.body.contains(">Invite sent.</p>"));
+    // An invite Mail withholds still reads as sent, so the page says nothing of the address (ADR-0096).
+    posted.withholding.store(true, Ordering::SeqCst);
+    let ivy = [
+        ("name", "Ivy Ng"),
+        ("email", "ivy@example.com"),
+        ("role", "front_desk"),
+    ];
+    assert_eq!(acting(address, mae, "invite", &ivy).await, back("sent"));
+    posted.withholding.store(false, Ordering::SeqCst);
     posted.failing.store(true, Ordering::SeqCst);
     let lea = [
         ("name", "Lea Moe"),

@@ -1,0 +1,8 @@
+{#- The code that confirms a staff member's notification address (ADR-0099), so a person who did not ask has nothing
+    to click. -#}
+{% extends "mail/notice_layout.html" %}
+{% block said %}
+  <p>Your code to confirm this address for notices from Tetsu is <strong>{{ code }}</strong>. It works once, for 10
+    minutes.</p>
+  <p>If you didn't ask for it, ignore this email: nothing changes unless the code is typed on Tetsu.</p>
+{% endblock %}

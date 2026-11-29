@@ -141,7 +141,7 @@ pub const LOGIN: &str = REALM.login;
 
 /// Every path Identity serves, in every realm, which the composition root checks each start with a name no tenant may
 /// hold.
-pub const PATHS: [&str; 23] = [
+pub const PATHS: [&str; 26] = [
     REALM.home,
     REALM.profile,
     REALM.security,
@@ -165,6 +165,9 @@ pub const PATHS: [&str; 23] = [
     STAFF_ACCEPT_FINISH,
     codes::CODES,
     codes::SAVE,
+    address::ADDRESS,
+    address::CONFIRM,
+    address::REMOVE,
 ];
 
 /// The admin pages' policy: the site's, with Tetsu's own script, its calls back to this origin, and forms
@@ -278,6 +281,8 @@ struct SecurityPage {
     sessions: Vec<Shown>,
     /// A staff member's saved recovery codes, as the page's row says them; none for admins, who have none.
     codes: Option<CodesRow>,
+    /// A staff member's notification address as the page's row says it, "None" for none; no row for admins.
+    address: Option<String>,
 }
 
 /// A saved set of recovery codes as Security says it: how many are unused, and how long ago it was made.
@@ -449,6 +454,7 @@ macro_rules! through_shell {
 
 through_shell!(ProfilePage, SecurityPage, PreferencesPage, MailboxPage);
 
+mod address;
 mod codes;
 mod team;
 
@@ -535,6 +541,20 @@ struct Served<S> {
     group: Grouping<S>,
     /// Finds a person's recovery codes: a staff member's set, and none needed for admins (ADR-0097).
     codes: Coding<S>,
+    /// Finds the notification address a person's Security page names: a staff member's, if any, and no row for
+    /// admins (ADR-0099).
+    address: Addressing<S>,
+}
+
+/// What finding a person's notification address comes to: none for a realm without them, and otherwise the
+/// confirmed address, if any; boxed as [`Grouped`] is.
+type Addressed<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<Option<String>>, Error>> + Send + 'a>>;
+type Addressing<S> = for<'a> fn(&'a Served<S>, &'a Session) -> Addressed<'a>;
+
+/// The notification address of a realm whose people have none: no row.
+fn no_address<'a, S>(_: &'a Served<S>, _: &'a Session) -> Addressed<'a> {
+    Box::pin(std::future::ready(Ok(None)))
 }
 
 /// What finding a sidebar's business group comes to, boxed so [`Served`] can hold the finder as a plain function.
@@ -569,6 +589,7 @@ where
             web,
             group: no_group::<S>,
             codes: no_codes::<S>,
+            address: no_address::<S>,
         },
     )
 }
@@ -591,8 +612,12 @@ where
         web,
         group: team::last_group::<S>,
         codes: codes::held::<S>,
+        address: address::current::<S>,
     };
-    serve_routes(team::routes(routes).merge(codes::routes::<S>()), served)
+    let routes = team::routes(routes)
+        .merge(codes::routes::<S>())
+        .merge(address::routes::<S>());
+    serve_routes(routes, served)
 }
 
 /// Routes, each with the body limit, over what they serve.
@@ -966,6 +991,9 @@ async fn shown<S: LoginStore>(
 ) -> Result<Response, Error> {
     let (session, account, person) = viewer;
     let sessions = served.admins.sessions(&session).await?;
+    let address = (served.address)(served, &session)
+        .await?
+        .map(|email| email.unwrap_or_else(|| "None".to_string()));
     let web = &served.web;
     let now = SystemTime::now();
     let codes = person.codes.set().map(|set| CodesRow {
@@ -974,6 +1002,7 @@ async fn shown<S: LoginStore>(
     });
     Ok(page(&SecurityPage {
         codes,
+        address,
         user: base64url(&account.user_handle),
         credentials: account
             .passkeys
@@ -1382,6 +1411,39 @@ fn field<'a>(body: &'a [u8], name: &str) -> Option<&'a str> {
     })
 }
 
+/// The sentence a page's table gives the word its form returned with; none for a word no form of it returns.
+fn said_in(table: &[(&str, &'static str)], said: &str) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|(word, _)| *word == said)
+        .map(|(_, sentence)| *sentence)
+}
+
+/// Posts `message` through the pages' mail, if it could be written, and says the word for what came of it: `sent`,
+/// `withheld` for one Mail neither sent nor kept, such as to an address off its allowlist, and `unsent` for one that
+/// could not be written or posted.
+async fn posted(
+    web: &Web,
+    message: Option<tetsu_kernel::Message>,
+    withheld: &'static str,
+) -> &'static str {
+    let Some(message) = message else {
+        return "unsent";
+    };
+    match web.post.post(&message).await {
+        Ok(tetsu_kernel::Delivery::Withheld) => withheld,
+        Ok(_) => "sent",
+        Err(_) => "unsent",
+    }
+}
+
+/// A field of a posted form as a person typed it, such as a name or an email: decoded as a form encodes it, with `+`
+/// for a space; none for a field not sent, or not text once decoded.
+fn typed(body: &[u8], name: &str) -> Option<String> {
+    let raw = field(body, name)?;
+    tetsu_kernel::percent_decoded(&raw.replace('+', " "))
+}
+
 /// Ends one of the admin's other sessions, the one the form names, or every other one when it names none
 /// (ADR-0059, `v5.0.0-7.5.2`), then returns to their page, which lists what is left, and says there why a session
 /// not proven within ten minutes ended none. Its checks are logging out's: a request from elsewhere, without its
@@ -1487,6 +1549,50 @@ async fn form_session<S: LoginStore>(
             &error,
         ))),
     }
+}
+
+/// What answering a page's form comes to, boxed so a step can name its answer as a plain method.
+type Answering<'a> = Pin<Box<dyn Future<Output = Response> + Send + 'a>>;
+
+/// One form of a staff member's own pages, such as making codes: where it posts, how it is checked, and how it is
+/// answered once checked.
+trait FormStep<S>: Copy + Send + Sync + 'static {
+    /// The form's route, the page it returns to, and how it is checked.
+    fn at(self) -> FormRoute<'static>;
+
+    /// The answer to the form, for the checked session it came with.
+    fn answer<'a>(
+        self,
+        served: &'a Served<S>,
+        form: &'a Posted<'a>,
+        session: &'a Session,
+    ) -> Answering<'a>;
+}
+
+/// The route of a form `step` names: checked as every change is, so a request from elsewhere or without its
+/// session's form token is refused, one whose session has ended goes to log in, and one storage cannot check is
+/// unavailable; then answered as the step says.
+fn form_route<S, T>(step: T) -> MethodRouter<Arc<Served<S>>>
+where
+    S: LoginStore + Send + Sync + 'static,
+    T: FormStep<S>,
+{
+    post(
+        move |State(served): Shared<S>,
+              Extension(from): Extension<Requester>,
+              headers: HeaderMap,
+              body: Bytes| async move {
+            let form = Posted {
+                from: &from,
+                headers: &headers,
+                body: &body,
+            };
+            match form_session(&served, &form, &step.at()).await {
+                Ok(checked) => step.answer(&served, &form, checked.session()).await,
+                Err(answer) => answer.into_response(),
+            }
+        },
+    )
 }
 
 /// A checked session, for a staff member who has saved codes; one who has not is sent to save them (ADR-0097).

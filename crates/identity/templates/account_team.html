@@ -9,7 +9,7 @@
   <h1 class="text-2xl font-medium text-balance text-ink">Team</h1>
   <p class="mt-1 text-mini text-muted">{{ called }}</p>
   {%- if let Some(said) = said %}
-    <p role="status" class="mt-6 rounded-lg bg-ink/5 px-4 py-3 text-mini text-pretty text-ink">{{ said }}</p>
+    {% call shared::said_note(said) %}{% endcall %}
   {%- endif %}
   {%- if !invitable.is_empty() %}
     {%

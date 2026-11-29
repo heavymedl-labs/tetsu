@@ -1,0 +1,12 @@
+{#- Every notice's HTML (ADR-0074), and the code that confirms an address (ADR-0099): a greeting, the page's own
+    paragraphs, and a sign-off. It carries no link, so it cannot be mistaken for a request to act through it, and mail
+    readers ignore most stylesheets, so it has none. -#}
+<!DOCTYPE html>
+<html lang="en">
+  <head><meta charset="utf-8"><title>{{ subject }}</title></head>
+  <body>
+    <p>Hello,</p>
+    {% block said %}{% endblock %}
+    <p>Tetsu</p>
+  </body>
+</html>

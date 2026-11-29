@@ -917,6 +917,150 @@ impl std::fmt::Debug for RecoveryCode {
     }
 }
 
+const ADDRESS_CODE_HASH: &[u8] = b"tetsu address code\0";
+/// The largest multiple of a million a `u32` holds, below which a random number gives each six-digit code an equal
+/// chance.
+const ADDRESS_CODE_FAIR: u32 = 4_294_000_000;
+
+/// A code emailed to confirm a notification address (ADR-0099): six digits from a secure random source, so 20 bits
+/// (`v5.0.0-6.5.4`), of which only the hash is stored. It derives no `Debug` that shows it, so no log line holds one.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AddressCode([u8; 6]);
+
+impl AddressCode {
+    /// A code from `fill`, drawing again for the few numbers that would make some codes likelier than others, up to
+    /// a hundred times: a sound source draws that unluckily about once in 10^106 tries.
+    ///
+    /// # Errors
+    /// Fails with [`Error::Unavailable`] if the source cannot be read, or never gives a fair number.
+    pub(crate) fn generate(fill: Fill) -> Result<Self, Error> {
+        for _ in 0..100 {
+            let mut bytes = [0; 4];
+            fill(&mut bytes).map_err(no_randomness)?;
+            let drawn = u32::from_be_bytes(bytes);
+            if drawn < ADDRESS_CODE_FAIR {
+                return Ok(Self::of(drawn % 1_000_000));
+            }
+        }
+        Err(Error::Unavailable(
+            "the secure random source never gave a fair number".to_string(),
+        ))
+    }
+
+    fn of(number: u32) -> Self {
+        let mut digits = [b'0'; 6];
+        let mut left = number;
+        for digit in digits.iter_mut().rev() {
+            *digit = b'0' + u8::try_from(left % 10).unwrap_or(0);
+            left /= 10;
+        }
+        Self(digits)
+    }
+
+    /// A code as a person types it: six digits, with any spaces around or between them; none otherwise.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits: Vec<u8> = text.bytes().filter(|byte| *byte != b' ').collect();
+        let digits: [u8; 6] = digits.try_into().ok()?;
+        digits
+            .iter()
+            .all(u8::is_ascii_digit)
+            .then_some(Self(digits))
+    }
+
+    /// The code as the email shows it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+
+    /// The SHA-256 hash that stands for the code in storage, of its own prefix and then its digits (ADR-0047).
+    pub(crate) fn hash(&self) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(ADDRESS_CODE_HASH)
+            .chain_update(self.0)
+            .finalize()
+            .into()
+    }
+}
+
+impl std::fmt::Debug for AddressCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AddressCode(hidden)")
+    }
+}
+
+/// The key a code's email goes under (ADR-0099): 16 bytes from a secure random source, so no two emails share one
+/// and none can be traced back to its code, which has only a million values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct MailKey([u8; 16]);
+
+impl MailKey {
+    /// A key from `fill`.
+    ///
+    /// # Errors
+    /// Fails with [`Error::Unavailable`] if the source cannot be read.
+    pub(crate) fn generate(fill: Fill) -> Result<Self, Error> {
+        let mut bytes = [0; 16];
+        fill(&mut bytes).map_err(no_randomness)?;
+        Ok(Self(bytes))
+    }
+
+    /// The key as the email's key holds it.
+    #[must_use]
+    pub fn to_hex(self) -> String {
+        to_hex(&self.0)
+    }
+}
+
+impl std::fmt::Debug for MailKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MailKey(hidden)")
+    }
+}
+
+/// A staff member's notification address, as their pages read it (ADR-0099): the confirmed one, if any, and the one
+/// a code is out for, if the session reading it asked for that code and it is still good.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NotificationAddress {
+    pub email: Option<String>,
+    pub pending: Option<String>,
+}
+
+/// What asking for a code to confirm an address came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressAsked {
+    /// A code is out, for the page to email.
+    Sent,
+    /// The session has not proved a passkey within ten minutes.
+    Stale,
+    /// The address is the account's own email, or the one already confirmed.
+    Same,
+    /// Five codes went out this hour; the next may go after the wait.
+    Limited(std::time::Duration),
+}
+
+/// What removing an address came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressRemoved {
+    Removed,
+    /// The session has not proved a passkey within ten minutes.
+    Stale,
+    /// There was no address to remove.
+    Absent,
+}
+
+/// What typing a code came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressConfirmed {
+    /// The address counts now, and whether it replaced another.
+    Confirmed { replaced: bool },
+    /// Not the code; a fifth wrong one spends it.
+    Wrong,
+    /// No code is out for this session, or it ran out of time or tries.
+    Spent,
+}
+
 /// A staff member's set of recovery codes, as their pages read it: when it was made, whether they saved it, and how
 /// many codes are unused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1949,6 +2093,104 @@ mod tests {
         assert_ne!(one, other);
         assert_ne!(one.hash(), other.hash());
         assert_eq!(one.grouped().len(), 27);
+    }
+
+    /// An address code is six digits, each code equally likely: a draw past the last whole million is drawn again.
+    #[test]
+    fn an_address_code_is_six_fair_digits() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static DRAWS: AtomicU32 = AtomicU32::new(0);
+        static AT_BOUND: AtomicU32 = AtomicU32::new(0);
+        let unfair_then_fair = |bytes: &mut [u8]| {
+            let drawn = if DRAWS.fetch_add(1, Ordering::SeqCst) == 0 {
+                u32::MAX
+            } else {
+                ADDRESS_CODE_FAIR - 1
+            };
+            bytes.copy_from_slice(&drawn.to_be_bytes());
+            Ok(())
+        };
+        let code = AddressCode::generate(unfair_then_fair).unwrap();
+        assert_eq!(code.as_str(), "999999");
+        assert_eq!(DRAWS.load(Ordering::SeqCst), 2);
+        let low = AddressCode::generate(|bytes| {
+            bytes.copy_from_slice(&42_u32.to_be_bytes());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(low.as_str(), "000042");
+        // A draw of exactly the bound would favor the lowest codes, so it is drawn again too.
+        let bound_then_low = |bytes: &mut [u8]| {
+            let drawn = if AT_BOUND.fetch_add(1, Ordering::SeqCst) == 0 {
+                ADDRESS_CODE_FAIR
+            } else {
+                7
+            };
+            bytes.copy_from_slice(&drawn.to_be_bytes());
+            Ok(())
+        };
+        assert_eq!(
+            AddressCode::generate(bound_then_low).unwrap().as_str(),
+            "000007"
+        );
+        assert_eq!(AT_BOUND.load(Ordering::SeqCst), 2);
+        const { assert!(ADDRESS_CODE_FAIR.is_multiple_of(1_000_000)) };
+        const { assert!(u32::MAX - ADDRESS_CODE_FAIR < 1_000_000) };
+        assert_eq!(
+            AddressCode::generate(|_| Err(getrandom::Error::UNSUPPORTED)),
+            Err(Error::Unavailable(format!(
+                "no secure random source: {}",
+                getrandom::Error::UNSUPPORTED
+            )))
+        );
+    }
+
+    /// A mail key is 16 random bytes, never shown, and fails without a secure random source.
+    #[test]
+    fn a_mail_key_is_random_and_hidden() {
+        let key = MailKey::generate(|bytes| {
+            bytes.fill(7);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(key.to_hex(), "07".repeat(16));
+        assert_eq!(format!("{key:?}"), "MailKey(hidden)");
+        assert_ne!(
+            MailKey::generate(getrandom::fill).unwrap(),
+            MailKey::generate(getrandom::fill).unwrap()
+        );
+        assert!(MailKey::generate(|_| Err(getrandom::Error::UNSUPPORTED)).is_err());
+    }
+
+    /// A source that never gives a fair number gives no code, rather than drawing for ever.
+    #[test]
+    fn an_address_code_gives_up_on_a_source_never_fair() {
+        let never_fair = AddressCode::generate(|bytes| {
+            bytes.fill(0xff);
+            Ok(())
+        });
+        assert_eq!(
+            never_fair,
+            Err(Error::Unavailable(
+                "the secure random source never gave a fair number".to_string()
+            ))
+        );
+    }
+
+    /// A typed code is six digits, spaces allowed; it is stored only as a hash under its own prefix, and never shown.
+    #[test]
+    fn an_address_code_is_typed_hashed_and_hidden() {
+        let code = AddressCode::parse(" 123 456 ").unwrap();
+        assert_eq!(code.as_str(), "123456");
+        for wrong in ["12345", "1234567", "12345a", "", "١٢٣٤٥٦"] {
+            assert_eq!(AddressCode::parse(wrong), None, "{wrong}");
+        }
+        let mut plain = ADDRESS_CODE_HASH.to_vec();
+        plain.extend_from_slice(b"123456");
+        let prefixed: [u8; 32] = Sha256::digest(&plain).into();
+        assert_eq!(code.hash(), prefixed);
+        assert_ne!(code.hash(), AddressCode::parse("123457").unwrap().hash());
+        assert_eq!(format!("{code:?}"), "AddressCode(hidden)");
     }
 
     #[test]

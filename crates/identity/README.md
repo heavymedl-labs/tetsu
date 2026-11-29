@@ -292,6 +292,18 @@ session a passkey proved in the last ten minutes, or, for a first set, the sessi
 minutes. A new set replaces the old one whole, records an event, and emails a notice; Security lists how many codes are
 left. Using a code to recover is [#113](https://github.com/heavymedl-labs/tetsu/issues/113)'s. Admins have none.
 
+## Notification address
+
+A staff member may set one notification address, other than their account's email, at
+`/settings/notification-address` ([ADR-0099](../../docs/adr/0099-the-notification-address.md)), which Security links
+to. After a passkey login within ten minutes, the page emails a six-digit code to the new address, never kept for the
+mailbox and keyed at random, and the session that asked types it, even once the login is older: good for ten minutes,
+once, and five wrong tries, with five codes in any hour per staff member. Only the code's hash is stored. Confirming replaces any earlier address, and removing one
+needs the same fresh login. Each change records an event whose notice goes to the account's email and the addresses
+the change confirmed and retired, as they were then, which a table keeps by the change's time, since an event never
+carries an address, for as long as [#22](https://github.com/heavymedl-labs/tetsu/issues/22) decides; each notice is keyed by its recipient's role, so a retry sends none twice. Every staff notice goes to the account's email and the confirmed address. The rule that sends owners to add
+one waits for [#151](https://github.com/heavymedl-labs/tetsu/issues/151), since production delivers no mail before it.
+
 ## Not yet
 
 Rate limits, with the request's address in each record; revoking a link on its own (today a new link or a

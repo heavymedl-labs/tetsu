@@ -309,6 +309,26 @@
   </details>
 {% endmacro %}
 
+{#- A page's offer to log in again, for a change that needs a recent login: `why`, then a form that posts the form
+    token `form` to `again`, which logs out and returns to the page. -#}
+{% macro log_in_again(why, again, form) %}
+  <p class="mt-4 max-w-prose text-mini text-pretty text-muted">{{ why }}</p>
+  <form method="post" action="{{ again }}" class="mt-4">
+    <input type="hidden" name="form" value="{{ form }}">
+    <button type="submit" class="{% call button_style(false, true) %}{% endcall %}">Log in again</button>
+  </form>
+{% endmacro %}
+
+{#- What a page's last form came to, as a sentence, in a tinted box under its heading, read out as a status. Its id,
+    `tetsu-said`, lets the field it is about point to it. -#}
+{% macro said_note(said) %}
+  <p
+    id="tetsu-said"
+    role="status"
+    class="mt-6 max-w-prose rounded-lg bg-ink/5 px-4 py-3 text-mini text-pretty text-ink"
+  >{{ said }}</p>
+{% endmacro %}
+
 {#- The skip link every page with a header or sidebar opens with, to its `main`, shown only once focused. -#}
 {% macro skip_link() %}
   <a
@@ -382,7 +402,7 @@
     class="flex justify-between px-4 py-3.5 {% if text.is_empty() %}items-center gap-6{% else %}flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:gap-6{% endif %}"
   >
     <div class="min-w-0">
-      <p class="text-mini font-medium text-ink">{{ label }}</p>
+      <p class="text-mini font-medium break-words text-ink">{{ label }}</p>
       {%- if !text.is_empty() %}<p class="mt-0.5 text-mini text-pretty text-muted">{{ text }}</p>{% endif %}
     </div>
     <div class="shrink-0">{{ caller() }}</div>

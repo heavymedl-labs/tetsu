@@ -204,7 +204,7 @@ async fn an_old_session_logs_in_again_to_make_codes() {
 }
 
 /// The route each refused request was recorded under, oldest first.
-async fn refused_routes(database: &TestDatabase) -> String {
+pub(crate) async fn refused_routes(database: &TestDatabase) -> String {
     crate::http_tests::text(
         database,
         "SELECT string_agg(payload->>'route', ' ' ORDER BY occurred_at, id) FROM identity.outbox_global

@@ -1,9 +1,10 @@
 //! The driven port Identity calls out through.
 
 use crate::domain::{
-    Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, CodeSet, Disabling,
-    Ending, Error, FailedCheck, Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member,
-    Membership, NewPasskey, NewStaffInvite, PersonName, RateLimit, Realm, Redemption, Refusal,
+    Acceptance, Account, AccountId, Actor, Addition, AddressAsked, AddressConfirmed,
+    AddressRemoved, AdminSummary, BusinessId, CodeSet, Disabling, Ending, Error, FailedCheck,
+    Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member, Membership, NewPasskey,
+    NewStaffInvite, NotificationAddress, PersonName, RateLimit, Realm, Redemption, Refusal,
     Removal, Role, RoleChange, Session, SessionId, SessionStart, Signer, StaffIssue, TakenAddition,
     TakenCeremony, Team, TeamChange, TeamInvite, TimeLeft,
 };
@@ -51,9 +52,9 @@ pub trait AdminStore: LoginStore + AdminDirectory {}
 impl<T: LoginStore + AdminDirectory> AdminStore for T {}
 
 /// The staff realm's store: its login flow, its directory, each business's team, and each person's recovery codes.
-pub trait StaffStore: LoginStore + StaffDirectory + TeamStore + CodeStore {}
+pub trait StaffStore: LoginStore + StaffDirectory + TeamStore + CodeStore + AddressStore {}
 
-impl<T: LoginStore + StaffDirectory + TeamStore + CodeStore> StaffStore for T {}
+impl<T: LoginStore + StaffDirectory + TeamStore + CodeStore + AddressStore> StaffStore for T {}
 
 /// Where a realm's accounts log in: sessions, invites, ceremonies, passkeys, and limits (ADR-0088). A session is reached
 /// only by its token's hash and realm, one at a time (ADR-0048), and the store keeps each realm's limits beside its own
@@ -458,4 +459,50 @@ pub trait CodeStore {
         set: &SessionId,
         actor: &Actor,
     ) -> impl Future<Output = Result<bool, Error>> + Send;
+}
+
+/// A staff member's notification address (ADR-0099): confirmed by a code emailed to it, kept only as its hash, for the
+/// session that asked. Each step is bound to the session asking and records an audit event naming its actor, with its
+/// outcome; a change also keeps the address it retires, so its notice reaches that address too.
+pub trait AddressStore {
+    /// The session's staff member's confirmed address, and the one a code is out for if this session asked for it.
+    fn address(
+        &self,
+        session: &Session,
+    ) -> impl Future<Output = Result<NotificationAddress, Error>> + Send;
+
+    /// Asks to confirm `email` under a code's hash, in the session's name, if it proved a passkey within ten minutes,
+    /// the address is new, and fewer than five codes went out this hour.
+    fn ask_address(
+        &self,
+        session: &Session,
+        email: &Address,
+        hash: &[u8; 32],
+        actor: &Actor,
+    ) -> impl Future<Output = Result<AddressAsked, Error>> + Send;
+
+    /// Confirms the address a code is out for, if `hash` is its code's and the session is the one that asked.
+    fn confirm_address(
+        &self,
+        session: &Session,
+        hash: &[u8; 32],
+        actor: &Actor,
+    ) -> impl Future<Output = Result<AddressConfirmed, Error>> + Send;
+
+    /// Removes the session's staff member's address, if it proved a passkey within ten minutes, and says what came of
+    /// it.
+    fn remove_address(
+        &self,
+        session: &Session,
+        actor: &Actor,
+    ) -> impl Future<Output = Result<AddressRemoved, Error>> + Send;
+
+    /// Takes back the code under `hash` the session was given, which could not be emailed, so it is not offered,
+    /// recording that it was; it still counts against the hour.
+    fn withdraw_code(
+        &self,
+        session: &Session,
+        hash: &[u8; 32],
+        actor: &Actor,
+    ) -> impl Future<Output = Result<(), Error>> + Send;
 }

@@ -18,6 +18,10 @@ mod account_tests;
 #[cfg(test)]
 mod adding_tests;
 #[cfg(test)]
+mod address_page_tests;
+#[cfg(test)]
+mod address_tests;
+#[cfg(test)]
 mod codes_page_tests;
 #[cfg(test)]
 mod codes_tests;
@@ -49,21 +53,22 @@ pub use adapters::http::{LOGIN, PATHS, Web, router, staff_router};
 pub use adapters::postgres::{postgres_staff_store, postgres_store};
 pub use browser::{Change, CheckedSession, ForChange, Logout, Origins};
 pub use domain::{
-    Acceptance, Accepting, Account, AccountId, Actor, Addition, AdminSummary, Answer, BusinessId,
-    Ceremony, CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck,
-    HeldPasskey, Invitation, InviteId, InviteToken, Invitee, Issue, Limits, ListedSession, Login,
-    MadeCodes, Member, Membership, NewPasskey, NewStaffInvite, OpenInvite, Permission, PersonName,
-    RateLimit, Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session,
-    SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, TakenAddition,
+    Acceptance, Accepting, Account, AccountId, Actor, Addition, AddressAsked, AddressCode,
+    AddressConfirmed, AddressRemoved, AdminSummary, Answer, BusinessId, Ceremony, CeremonyKind,
+    CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck, HeldPasskey, Invitation,
+    InviteId, InviteToken, Invitee, Issue, Limits, ListedSession, Login, MadeCodes, MailKey,
+    Member, Membership, NewPasskey, NewStaffInvite, NotificationAddress, OpenInvite, Permission,
+    PersonName, RateLimit, Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange,
+    Session, SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, TakenAddition,
     TakenCeremony, Team, TeamChange, TeamInvite, TeamMember, TimeLeft,
 };
-pub use mail::{invite_message, staff_invite_message};
+pub use mail::{address_code_message, invite_message, staff_invite_message};
 pub use passkeys::RelyingParty;
 pub use ports::{
-    AdminDirectory, AdminStore, Business, BusinessNames, Finding, LoginStore, Post, Posting,
-    StaffDirectory, StaffStore, TeamStore,
+    AddressStore, AdminDirectory, AdminStore, Business, BusinessNames, Finding, LoginStore, Post,
+    Posting, StaffDirectory, StaffStore, TeamStore,
 };
-pub use use_cases::{Accounts, Invited};
+pub use use_cases::{Accounts, AskedAddress, Invited};
 
 /// Registers Identity with the kernel.
 pub struct Identity;
