@@ -13,6 +13,10 @@ use crate::join_tests::{ORIGIN, as_db_admin, number};
 use crate::team_tests::{BUSINESS, FEN, IKE, MAE, OLU, PIP_INVITE, team};
 
 const TEAM: &str = "/fern-studio/settings/team";
+const OAK_TEAM: &str = "/oak-yard/settings/team";
+/// Mae also manages Oak Yard, joined after Fern Studio.
+const MAE_AT_OAK: &str =
+    "INSERT INTO identity.staff_roles (tenant_id, staff_id, role_name) VALUES (5, 2, 'manager')";
 const FIREFOX: &str = "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0";
 
 /// The team's pages served, with what they email recorded, over the team's database.
@@ -192,12 +196,17 @@ async fn the_team_is_missing_for_those_who_may_not_see_it() {
     ));
 }
 
-/// A staff member's own pages name the business they joined first, with its Team page, while they may see its
-/// team; not otherwise.
+/// A staff member's own pages name the business they used last of those whose team they may see, with its Team page,
+/// or the one they joined first while they have used none, leaving out a business Tenancy no longer has; nothing for
+/// one who may see no team (ADR-0098).
 #[tokio::test]
-async fn a_staff_members_own_pages_name_their_first_business() {
+async fn a_staff_members_own_pages_name_the_business_they_used_last() {
     let (address, database, _) = serving().await;
     let team_link = r#"href="/fern-studio/settings/team""#;
+    // Mae joined business 9 first, which Tenancy no longer has.
+    let gone = "INSERT INTO identity.staff_roles (tenant_id, staff_id, role_name, created_at)
+                VALUES (9, 2, 'owner', now() - interval '1 year')";
+    as_db_admin(&database, gone).await;
     let mae = cookie_for(&database, MAE).await;
     for page in [
         "/settings/profile",
@@ -210,17 +219,97 @@ async fn a_staff_members_own_pages_name_their_first_business() {
             "{page}"
         );
     }
-    // Olu joined the other business first, where he teaches.
-    for staff in [OLU, FEN, 6] {
+    // Olu joined Oak Yard first, but teaches there, so his pages name Fern Studio, which he owns.
+    let olu = cookie_for(&database, OLU).await;
+    let body = get(address, "/settings/profile", &olu).await.body;
+    assert!(body.contains(team_link), "{body}");
+    for staff in [FEN, 6] {
         let cookie = cookie_for(&database, staff).await;
         let body = get(address, "/settings/profile", &cookie).await.body;
         assert!(!body.contains(team_link), "{staff}");
     }
+    as_db_admin(&database, MAE_AT_OAK).await;
+    let oak_link = r#"href="/oak-yard/settings/team""#;
+    let profile = get(address, "/settings/profile", &mae).await.body;
+    assert!(
+        profile.contains(">Fern Studio</p>") && !profile.contains(">Oak Yard</p>"),
+        "{profile}"
+    );
+    assert_eq!(get(address, OAK_TEAM, &mae).await.status, 200);
+    let profile = get(address, "/settings/profile", &mae).await.body;
+    assert!(
+        profile.contains(">Oak Yard</p>") && profile.contains(oak_link),
+        "{profile}"
+    );
     let unreadable = "INSERT INTO identity.staff_roles (tenant_id, staff_id, role_name, created_at)
                       VALUES (3, 6, 'owner', now() - interval '1 year')";
     as_db_admin(&database, unreadable).await;
     let pip = cookie_for(&database, 6).await;
     assert_eq!(get(address, "/settings/profile", &pip).await.status, 503);
+}
+
+/// Someone at more than one business whose team they may see switches between them from the top of the sidebar, by
+/// links to the same page at each other business, and the current business is never one of them; someone at one
+/// has no switcher (ADR-0098).
+#[tokio::test]
+async fn staff_at_several_businesses_switch_by_link() {
+    let (address, database, _) = serving().await;
+    let switcher = "Switch business";
+    let mae = cookie_for(&database, MAE).await;
+    let alone = get(address, TEAM, &mae).await.body;
+    assert!(!alone.contains(switcher), "{alone}");
+    as_db_admin(&database, MAE_AT_OAK).await;
+    let oak = r#"href="/oak-yard/settings/team""#;
+    let fern = r#"href="/fern-studio/settings/team""#;
+    for (page, current, other) in [
+        (TEAM, "Fern Studio", oak),
+        (OAK_TEAM, "Oak Yard", fern),
+        ("/settings/profile", "Oak Yard", fern),
+    ] {
+        let body = get(address, page, &mae).await.body;
+        let switch = body.split(switcher).nth(1).expect("a switcher");
+        let listed = switch.split("</details>").next().expect("its list");
+        assert!(
+            listed.contains(other) && listed.contains(current),
+            "{page}: {listed}"
+        );
+        assert_eq!(body.matches(switcher).count(), 2, "page and menu: {page}");
+    }
+    // Within five minutes of using Oak Yard, Fern Studio's page still leads with Fern Studio, though Oak Yard is the
+    // one used last.
+    as_db_admin(
+        &database,
+        "UPDATE identity.staff_roles SET last_seen_at = now() - interval '1 minute' WHERE staff_id = 2 AND tenant_id = 4",
+    )
+    .await;
+    let body = get(address, TEAM, &mae).await.body;
+    let led = r#"truncate">Fern Studio</span><span class="sr-only">, Switch business"#;
+    assert!(body.contains(led), "{body}");
+    // Olu teaches at Oak Yard, whose team he may not see, so it is no place to switch to.
+    let olu = cookie_for(&database, OLU).await;
+    assert!(!get(address, TEAM, &olu).await.body.contains(switcher));
+}
+
+/// The Team page says when each of its staff was last seen at the business, and that someone has not been yet.
+#[tokio::test]
+async fn the_team_says_when_each_was_last_seen() {
+    let (address, database, _) = serving().await;
+    as_db_admin(
+        &database,
+        "UPDATE identity.staff_roles SET last_seen_at = now() - interval '3 days' WHERE staff_id = 3",
+    )
+    .await;
+    let mae = cookie_for(&database, MAE).await;
+    let body = get(address, TEAM, &mae).await.body;
+    for (who, seen) in [
+        ("mae@example.com", "Last seen just now"),
+        ("fen@example.com", "Last seen 3 days ago"),
+        ("ike@example.com", "Not seen yet"),
+    ] {
+        let row = body.split(who).nth(1).expect("listed");
+        let line = row.split("</p>").next().expect("their line");
+        assert!(line.contains(seen), "{who}: {line}");
+    }
 }
 
 /// An invite emails its link, to the realm's own join page, and the page says it was sent; one whose email fails
@@ -584,18 +673,15 @@ async fn a_form_whose_storage_fails_is_unavailable() {
     ));
 }
 
-/// Each page fails as its storage does: reading the session, the person's role, their first business, and the team.
+/// Each page fails as its storage does: reading the session, the person's role, their businesses, and the team.
 #[tokio::test]
 async fn each_page_fails_as_its_storage_does() {
-    let team = revoking("staff_team()");
+    let team = revoking("staff_team_seen()");
     let remove_page = format!("{TEAM}/remove?staff={IKE}");
     for (broken, path) in [
         (revoking("staff_use_session(bytea, text)"), TEAM),
-        (
-            revoking("staff_first_business(bigint)"),
-            "/settings/profile",
-        ),
-        (ROLES.to_string(), "/settings/profile"),
+        (revoking("staff_businesses(bigint)"), "/settings/profile"),
+        (ROLES.to_string(), TEAM),
         (team.clone(), TEAM),
         (team, remove_page.as_str()),
     ] {

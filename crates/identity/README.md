@@ -82,6 +82,12 @@ the kernel's `Mailbox` port, which Mail implements; a message's HTML is never sh
 
 - **Finding a session** runs on every logged-in request: one call to `use_session`, an update by primary key that
   returns the row. ADR-0040 asks for a benchmark of it, which comes with the session middleware.
+- **Reading a staff member's role** runs on every request to a business's page: one statement in the business's
+  transaction, a read by `staff_id` that also updates `last_seen_at` when it is over five minutes old, skipping a
+  role a change has locked, so a busy session writes at most once in five minutes per business.
+- **A staff member's business group** runs on every staff page: one call to `staff_businesses`, then one Tenancy
+  lookup, of two queries, per business whose team they may see. A person at many businesses, as the maintainer will
+  be at every demo business, makes that many lookups, which a lookup of several at once would cut to one.
 - **Reading a session's time left** runs once a minute for each visible logged-in page, and not at all for a hidden
   one: one call to `session_left`, a read by primary key that writes nothing.
 
@@ -266,8 +272,14 @@ forms post the session's form token, as every change does, and return to the pag
 staff member, records an event in the business's own record, and answers "Invite sent" for a disabled staff member
 too, holding an invite for them that is never sent and that joining refuses, so the page lists it as any other. Open
 invites show only the email each was sent to, never a name, which another business may have given, and resending one
-posts no name. A staff member's own pages show their first business's group while their role may see its
-team.
+posts no name.
+
+A staff session holds no business ([ADR-0098](../../docs/adr/0098-switching-business-by-link.md)): the address names
+it, so switching is a link to the same page at another business. Reading a role records `last_seen_at` on it, at most
+once in five minutes and skipping a role a change has locked, and the Team page shows it. The sidebar's business group
+names the current business, or on a staff member's own pages the one they used last, of those whose team they may see;
+someone at more than one such business gets a switcher at the sidebar's top, a `<details>` of plain links to each one's
+Team page.
 
 ## Recovery codes
 

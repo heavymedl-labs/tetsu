@@ -52,10 +52,10 @@ pub use domain::{
     Acceptance, Accepting, Account, AccountId, Actor, Addition, AdminSummary, Answer, BusinessId,
     Ceremony, CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck,
     HeldPasskey, Invitation, InviteId, InviteToken, Invitee, Issue, Limits, ListedSession, Login,
-    MadeCodes, Member, NewPasskey, NewStaffInvite, OpenInvite, Permission, PersonName, RateLimit,
-    Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
-    SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, TakenAddition, TakenCeremony,
-    Team, TeamChange, TeamInvite, TeamMember, TimeLeft,
+    MadeCodes, Member, Membership, NewPasskey, NewStaffInvite, OpenInvite, Permission, PersonName,
+    RateLimit, Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session,
+    SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, TakenAddition,
+    TakenCeremony, Team, TeamChange, TeamInvite, TeamMember, TimeLeft,
 };
 pub use mail::{invite_message, staff_invite_message};
 pub use passkeys::RelyingParty;

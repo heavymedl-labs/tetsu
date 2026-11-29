@@ -165,9 +165,9 @@ fn web(mailbox: Arc<dyn Mailbox>) -> Web {
     }
 }
 
-/// Businesses as tests find them: Fern Studio is business 4, at `fern-studio`, business 3 cannot be read, as when
-/// Tenancy's store is down, nor can the slug `down`, business 6, at `nul-studio`, has a name no email can hold, and
-/// no other id or slug is a business's.
+/// Businesses as tests find them: Fern Studio is business 4, at `fern-studio`, Oak Yard business 5, at `oak-yard`,
+/// business 3 cannot be read, as when Tenancy's store is down, nor can the slug `down`, business 6, at `nul-studio`,
+/// has a name no email can hold, and no other id or slug is a business's.
 pub(crate) struct Businesses;
 
 impl Businesses {
@@ -180,6 +180,11 @@ impl Businesses {
                 id: crate::BusinessId::new(4),
                 slug: "fern-studio".to_string(),
                 name: "Fern Studio".to_string(),
+            })),
+            Some(5) => Ok(Some(crate::Business {
+                id: crate::BusinessId::new(5),
+                slug: "oak-yard".to_string(),
+                name: "Oak Yard".to_string(),
             })),
             Some(6) => Ok(Some(crate::Business {
                 id: crate::BusinessId::new(6),
@@ -199,6 +204,7 @@ impl crate::BusinessNames for Businesses {
     fn at<'a>(&'a self, slug: &'a str) -> crate::Finding<'a> {
         let id = match slug {
             "fern-studio" => Some(4),
+            "oak-yard" => Some(5),
             "down" => Some(3),
             "nul-studio" => Some(6),
             _ => None,

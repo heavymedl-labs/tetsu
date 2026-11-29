@@ -7,8 +7,9 @@
 use axum::extract::Path;
 
 use super::{
-    Accounts, Group, HeaderMap, Person, REALM, Response, Served, Shared, Shell, State, StatusCode,
-    Template, Uri, Web, ago, field, page, query, return_to, see_other, text, unavailable_page,
+    Accounts, Group, HeaderMap, Person, Place, REALM, Response, Served, Shared, Shell, State,
+    StatusCode, Template, Uri, Web, ago, field, page, query, return_to, see_other, text,
+    unavailable_page,
 };
 use super::{Bytes, Extension, IntoResponse, MethodRouter, NotFoundPage, scheme_of};
 use crate::domain::Team;
@@ -76,6 +77,7 @@ struct Listed {
     role: &'static str,
     held: &'static str,
     joined: String,
+    seen: String,
     you: bool,
     roles: Vec<Choice>,
     removable: bool,
@@ -96,6 +98,10 @@ impl Listed {
             role: listed.role.title(),
             held: listed.role.as_str(),
             joined: ago(listed.joined_at, now),
+            seen: listed.last_seen.map_or_else(
+                || "Not seen yet".to_string(),
+                |seen| format!("Last seen {}", ago(seen, now)),
+            ),
             name: listed.name,
             email: listed.email,
             you,
@@ -180,7 +186,8 @@ async fn at_business<S: StaffStore>(
     }
     match member_there(&served.admins, &served.web, &session, slug).await? {
         Some((business, member)) => {
-            person.group = Some(group_of(&business));
+            let here = team_of(&business.slug);
+            person.group = person.group.map(|group| group.led_by(&here));
             Ok(Found::Shown((session, business, member, person)))
         }
         None => Ok(Found::Missing),
@@ -203,30 +210,27 @@ async fn member_there<S: StaffStore>(
         .map(|member| (business, member)))
 }
 
-fn group_of(business: &Business) -> Group {
-    Group {
-        name: business.name.clone(),
-        team: team_of(&business.slug),
-    }
-}
-
-/// The business group a staff member's own pages show: the business they joined first, while they may see its team
-/// (ADR-0096).
-pub(super) fn first_group<'a, S: StaffStore + Send + Sync>(
+/// The sidebar's business group a staff member's pages show: the business they used last, of those whose team they
+/// may see, with the rest of those, last used first, as the switcher's places (ADR-0098); none for one who may see no
+/// team. A business Tenancy no longer has is left out. A business's own page leads it with that business instead.
+pub(super) fn last_group<'a, S: StaffStore + Send + Sync>(
     served: &'a Served<S>,
     session: &'a Session,
 ) -> super::Grouped<'a> {
     Box::pin(async move {
-        let staff = &served.admins;
-        let Some(first) = staff.first_business(session).await? else {
-            return Ok(None);
-        };
-        let Some(business) = served.web.businesses.found(first).await? else {
-            return Ok(None);
-        };
-        let member = staff.member_at(session, first).await?;
-        let sees = member.is_some_and(|member| member.role().may(Permission::SeeTeam));
-        Ok(sees.then(|| group_of(&business)))
+        let mut places = Vec::new();
+        for held in served.admins.businesses(session).await? {
+            if !held.role.may(Permission::SeeTeam) {
+                continue;
+            }
+            if let Some(business) = served.web.businesses.found(held.business).await? {
+                places.push(Place {
+                    team: team_of(&business.slug),
+                    name: business.name,
+                });
+            }
+        }
+        Ok(Group::of(places))
     })
 }
 

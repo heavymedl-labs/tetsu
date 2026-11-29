@@ -11,8 +11,8 @@ use tetsu_postgres::test_support::{TestDatabase, migrated_database};
 use crate::join_tests::{actor, app_pool, as_db_admin, number};
 use crate::ports::TeamStore;
 use crate::{
-    AccountId, Accounts, BusinessId, Error, Identity, InviteId, Member, PersonName, Realm, Role,
-    RoleChange, Session, TeamChange, TeamInvite,
+    AccountId, Accounts, BusinessId, Error, Identity, InviteId, Member, Membership, PersonName,
+    Realm, Role, RoleChange, Session, TeamChange, TeamInvite,
 };
 
 /// The business the team works at, Fern Studio to the pages' tests, and another, which nothing here may reach.
@@ -200,7 +200,7 @@ async fn cancel(staff: &Accounts<impl TeamStore>, by: Member, id: &str, held: Ro
 }
 
 /// A session's staff member acts at a business with the role they hold there, and at another with that one's,
-/// and at one where they hold none, not at all. Their first business is the one they joined first.
+/// and at one where they hold none, not at all.
 #[tokio::test]
 async fn a_member_acts_with_the_role_their_business_gives() {
     let (staff, _database) = team().await;
@@ -219,15 +219,73 @@ async fn a_member_acts_with_the_role_their_business_gives() {
             .await,
         Ok(None)
     );
+}
+
+/// A staff member's businesses come last used first, then by when they joined, each with the role held there; one
+/// who holds no role has none (ADR-0098).
+#[tokio::test]
+async fn a_staff_members_businesses_come_last_used_first() {
+    let (staff, _database) = team().await;
+    let olu = session_of(OLU);
+    let held = |business, role| Membership {
+        business: BusinessId::new(business),
+        role,
+    };
+    let joined = vec![held(OTHER, Role::Instructor), held(BUSINESS, Role::Owner)];
+    assert_eq!(staff.businesses(&olu).await, Ok(joined));
+    staff
+        .member_at(&olu, BusinessId::new(BUSINESS))
+        .await
+        .expect("reads");
+    let used = vec![held(BUSINESS, Role::Owner), held(OTHER, Role::Instructor)];
+    assert_eq!(staff.businesses(&olu).await, Ok(used));
     assert_eq!(
-        staff.first_business(&olu).await,
-        Ok(Some(BusinessId::new(OTHER)))
+        staff.businesses(&session_of(MAE)).await,
+        Ok(vec![held(BUSINESS, Role::Manager)])
     );
-    assert_eq!(
-        staff.first_business(&session_of(MAE)).await,
-        Ok(Some(BusinessId::new(BUSINESS)))
-    );
-    assert_eq!(staff.first_business(&session_of(6)).await, Ok(None));
+    assert_eq!(staff.businesses(&session_of(6)).await, Ok(vec![]));
+}
+
+/// Reading a role records when its holder was last seen at that business, at most once in five minutes, and never
+/// at another; a role locked by a change is read without waiting and left as it was.
+#[tokio::test]
+async fn reading_a_role_records_when_it_was_last_seen() {
+    let (staff, database) = team().await;
+    let olu = session_of(OLU);
+    let seen = |tenant: i64| {
+        format!(
+            "SELECT coalesce(extract(epoch FROM now() - last_seen_at)::bigint, -1)
+             FROM identity.staff_roles WHERE tenant_id = {tenant} AND staff_id = {OLU}"
+        )
+    };
+    let read = || staff.member_at(&olu, BusinessId::new(BUSINESS));
+    assert_eq!(number(&database, &seen(BUSINESS)).await, -1);
+    read().await.expect("reads");
+    assert!(number(&database, &seen(BUSINESS)).await < 60);
+    assert_eq!(number(&database, &seen(OTHER)).await, -1);
+    let set = |ago: &str| {
+        format!(
+            "UPDATE identity.staff_roles SET last_seen_at = now() - interval '{ago}'
+             WHERE tenant_id = {BUSINESS} AND staff_id = {OLU}"
+        )
+    };
+    as_db_admin(&database, &set("4 minutes")).await;
+    read().await.expect("reads");
+    assert!(number(&database, &seen(BUSINESS)).await >= 240);
+    as_db_admin(&database, &set("6 minutes")).await;
+    read().await.expect("reads");
+    assert!(number(&database, &seen(BUSINESS)).await < 60);
+    as_db_admin(&database, &set("1 hour")).await;
+    let holder = connect(&database).await.expect("connects");
+    holder
+        .batch_execute(&format!(
+            "BEGIN; SELECT FROM identity.staff_roles WHERE tenant_id = {BUSINESS} AND staff_id = {OLU} FOR UPDATE"
+        ))
+        .await
+        .expect("locks the role");
+    assert_eq!(read().await, Ok(Some(member(OLU, Role::Owner))));
+    holder.batch_execute("ROLLBACK").await.expect("unlocks");
+    assert!(number(&database, &seen(BUSINESS)).await >= 3600);
 }
 
 /// The Team page lists the business's own staff, the longest here first, and its open invites, never another
@@ -235,6 +293,10 @@ async fn a_member_acts_with_the_role_their_business_gives() {
 #[tokio::test]
 async fn the_team_shows_its_own_staff_and_open_invites_to_those_who_may_see_it() {
     let (staff, _database) = team().await;
+    staff
+        .member_at(&session_of(MAE), BusinessId::new(BUSINESS))
+        .await
+        .expect("reads");
     let shown = staff
         .team(&member(MAE, Role::Manager))
         .await
@@ -255,6 +317,12 @@ async fn the_team_shows_its_own_staff_and_open_invites_to_those_who_may_see_it()
         ]
     );
     assert!(shown.members[0].joined_at < shown.members[1].joined_at);
+    let seen: Vec<_> = shown
+        .members
+        .iter()
+        .map(|m| m.last_seen.is_some())
+        .collect();
+    assert_eq!(seen, [false, true, false, false]);
     let invites: Vec<_> = shown
         .invites
         .iter()
@@ -720,8 +788,8 @@ async fn the_team_fails_as_its_storage_does() {
     let olu = member(OLU, Role::Owner);
     for broken in [
         "REVOKE SELECT ON identity.staff_roles FROM tetsu_identity",
-        "REVOKE EXECUTE ON FUNCTION identity.staff_first_business(bigint) FROM tetsu_identity",
-        "REVOKE EXECUTE ON FUNCTION identity.staff_team() FROM tetsu_identity",
+        "REVOKE EXECUTE ON FUNCTION identity.staff_businesses(bigint) FROM tetsu_identity",
+        "REVOKE EXECUTE ON FUNCTION identity.staff_team_seen() FROM tetsu_identity",
         "REVOKE EXECUTE ON FUNCTION identity.staff_open_invites() FROM tetsu_identity",
         "REVOKE EXECUTE ON FUNCTION identity.admit(text, bytea) FROM tetsu_identity",
     ] {
@@ -730,7 +798,7 @@ async fn the_team_fails_as_its_storage_does() {
         let at = staff
             .member_at(&session_of(OLU), BusinessId::new(BUSINESS))
             .await;
-        let first = staff.first_business(&session_of(OLU)).await;
+        let first = staff.businesses(&session_of(OLU)).await;
         let shown = staff.team(&olu).await;
         let invite = kai_at("kai@example.com");
         let invited = staff.invite_from_team(&olu, invite, &actor()).await;
@@ -742,7 +810,7 @@ async fn the_team_fails_as_its_storage_does() {
         ];
         let expected = match broken {
             b if b.contains("staff_roles") => [true, false, true, true],
-            b if b.contains("first_business") => [false, true, false, false],
+            b if b.contains("staff_businesses") => [false, true, false, false],
             b if b.contains("admit") => [false, false, false, true],
             _ => [false, false, true, false],
         };

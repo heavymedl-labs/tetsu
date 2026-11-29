@@ -1187,7 +1187,8 @@ pub struct TeamInvite {
     pub role: Role,
 }
 
-/// One of a business's staff, as its Team page lists them.
+/// One of a business's staff, as its Team page lists them, with when they were last seen there, if ever since
+/// ADR-0098.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamMember {
     pub staff: AccountId,
@@ -1195,6 +1196,15 @@ pub struct TeamMember {
     pub email: String,
     pub role: Role,
     pub joined_at: SystemTime,
+    pub last_seen: Option<SystemTime>,
+}
+
+/// A business a staff member works for, with the role they hold there, as their own pages and the switcher name it
+/// (ADR-0098). It decides nothing: a business's page reads the role again as a [`Member`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Membership {
+    pub business: BusinessId,
+    pub role: Role,
 }
 
 /// One of a business's open invites, as its Team page lists it: whom it names, by the email it was sent to, and the role it

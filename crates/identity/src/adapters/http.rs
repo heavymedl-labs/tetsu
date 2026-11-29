@@ -356,10 +356,51 @@ impl Codes {
     }
 }
 
-/// A business's group in the sidebar: the business's name, and its Team page (ADR-0096).
+/// A business's group in the sidebar: the business's name, and its Team page (ADR-0096), with the person's other
+/// businesses whose team they may see, last used first, which the sidebar's switcher links to (ADR-0098).
 struct Group {
     name: String,
     team: String,
+    others: Vec<Place>,
+}
+
+/// A business the switcher links to: its name, and its Team page, the one business page there is so far.
+struct Place {
+    name: String,
+    team: String,
+}
+
+impl Group {
+    /// The group of `places`, led by the first; none for no places.
+    fn of(places: Vec<Place>) -> Option<Self> {
+        let mut places = places.into_iter();
+        let Place { name, team } = places.next()?;
+        Some(Self {
+            name,
+            team,
+            others: places.collect(),
+        })
+    }
+
+    /// The same group led by the business whose Team page is `team`, the rest keeping their order; unchanged if it
+    /// names none of them.
+    fn led_by(self, team: &str) -> Self {
+        let lead = Place {
+            name: self.name,
+            team: self.team,
+        };
+        let mut places: Vec<Place> = std::iter::once(lead).chain(self.others).collect();
+        let at = places
+            .iter()
+            .position(|place| place.team == team)
+            .unwrap_or(0);
+        let Place { name, team } = places.remove(at);
+        Self {
+            name,
+            team,
+            others: places,
+        }
+    }
 }
 
 impl Shell {
@@ -548,7 +589,7 @@ where
     let served = Served {
         admins: staff,
         web,
-        group: team::first_group::<S>,
+        group: team::last_group::<S>,
         codes: codes::held::<S>,
     };
     serve_routes(team::routes(routes).merge(codes::routes::<S>()), served)

@@ -3,9 +3,9 @@
 use crate::domain::{
     Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, CodeSet, Disabling,
     Ending, Error, FailedCheck, Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member,
-    NewPasskey, NewStaffInvite, PersonName, RateLimit, Realm, Redemption, Refusal, Removal, Role,
-    RoleChange, Session, SessionId, SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony,
-    Team, TeamChange, TeamInvite, TimeLeft,
+    Membership, NewPasskey, NewStaffInvite, PersonName, RateLimit, Realm, Redemption, Refusal,
+    Removal, Role, RoleChange, Session, SessionId, SessionStart, Signer, StaffIssue, TakenAddition,
+    TakenCeremony, Team, TeamChange, TeamInvite, TimeLeft,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -368,7 +368,7 @@ pub trait StaffDirectory {
 /// acting and the roles the use case decided on, and changes nothing unless they still hold, while the business's
 /// owners are locked; it records an audit event naming its actor, with its outcome, in the business's own record.
 pub trait TeamStore {
-    /// The role a staff member holds at a business, or none.
+    /// The role a staff member holds at a business, or none, recording that they were seen there (ADR-0098).
     fn role_at(
         &self,
         business: BusinessId,
@@ -378,11 +378,11 @@ pub trait TeamStore {
     /// A business's staff and open invites.
     fn team(&self, business: BusinessId) -> impl Future<Output = Result<Team, Error>> + Send;
 
-    /// The business a staff member joined first, or none for one who holds no role.
-    fn first_business(
+    /// The businesses a staff member works for, with their roles, the last used first, then by when they joined.
+    fn businesses(
         &self,
         staff: AccountId,
-    ) -> impl Future<Output = Result<Option<BusinessId>, Error>> + Send;
+    ) -> impl Future<Output = Result<Vec<Membership>, Error>> + Send;
 
     /// Issues `invite` at the member's business under an invite link's hash, as
     /// [`StaffDirectory::issue_staff_invite`] does, and says whether it was issued. It answers

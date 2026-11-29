@@ -14,10 +14,10 @@ use tokio_postgres::types::{FromSql, ToSql};
 use crate::domain::{
     Acceptance, Account, AccountId, Actor, Addition, AdminSummary, BusinessId, CeremonyKind,
     CodeSet, Disabling, Ending, Error, FailedCheck, HeldPasskey, Invitation, InviteId, Invitee,
-    Issue, ListedSession, Login, Member, NewPasskey, NewStaffInvite, OpenInvite, PersonName,
-    RateLimit, Realm, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
-    SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite,
-    TeamMember, TimeLeft,
+    Issue, ListedSession, Login, Member, Membership, NewPasskey, NewStaffInvite, OpenInvite,
+    PersonName, RateLimit, Realm, Redemption, Refusal, Removal, Role, RoleChange, Session,
+    SessionId, SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange,
+    TeamInvite, TeamMember, TimeLeft,
 };
 use crate::ports::{
     AdminDirectory, AdminStore, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore,
@@ -150,6 +150,10 @@ pub static MIGRATIONS: LazyLock<Vec<Migration>> = LazyLock::new(|| {
             version: 21,
             sql: include_str!("../../migrations/0021_staff_recovery_codes.sql"),
         },
+        Migration {
+            version: 22,
+            sql: include_str!("../../migrations/0022_staff_last_seen.sql"),
+        },
     ]
 });
 /// Identity's schema, which names the role its transactions act as (ADR-0042).
@@ -167,7 +171,7 @@ const STAFF_INVITATION: &str = include_str!("../../sql/staff_invitation.sql");
 const STAFF_ACCEPT_INVITE: &str = include_str!("../../sql/staff_accept_invite.sql");
 const STAFF_BUSINESS: &str = include_str!("../../sql/staff_business.sql");
 const STAFF_ROLE: &str = include_str!("../../sql/staff_role.sql");
-const STAFF_FIRST_BUSINESS: &str = include_str!("../../sql/staff_first_business.sql");
+const STAFF_BUSINESSES: &str = include_str!("../../sql/staff_businesses.sql");
 const STAFF_TEAM: &str = include_str!("../../sql/staff_team.sql");
 const STAFF_OPEN_INVITES: &str = include_str!("../../sql/staff_open_invites.sql");
 const STAFF_INVITE_FROM: &str = include_str!("../../sql/staff_invite_from.sql");
@@ -1197,9 +1201,9 @@ impl TeamStore for PostgresStaff {
             .transpose()
     }
 
-    async fn first_business(&self, staff: AccountId) -> Result<Option<BusinessId>, Error> {
-        let rows = self.query(STAFF_FIRST_BUSINESS, &[&staff.get()]).await?;
-        first_business_in(&rows)
+    async fn businesses(&self, staff: AccountId) -> Result<Vec<Membership>, Error> {
+        let rows = self.query(STAFF_BUSINESSES, &[&staff.get()]).await?;
+        rows.iter().map(membership_from).collect()
     }
 
     async fn team(&self, business: BusinessId) -> Result<Team, Error> {
@@ -1470,12 +1474,12 @@ fn team_from(members: &[Row], invites: &[Row]) -> Result<Team, Error> {
     })
 }
 
-/// The business a staff member's first role is at, as storage answers it, or none.
-fn first_business_in(rows: &[Row]) -> Result<Option<BusinessId>, Error> {
-    let first = rows
-        .first()
-        .map(|row| column::<Option<i64>>(row, "tenant_id"));
-    Ok(first.transpose()?.flatten().map(BusinessId::new))
+/// A business a staff member works for, as storage answers it.
+fn membership_from(row: &Row) -> Result<Membership, Error> {
+    Ok(Membership {
+        business: BusinessId::new(column(row, "tenant_id")?),
+        role: role_in(row, "role_name")?,
+    })
 }
 
 /// A role in a row's column; one Identity never writes is a storage failure.
@@ -1491,6 +1495,7 @@ fn member_from(row: &Row) -> Result<TeamMember, Error> {
         email: column(row, "email")?,
         role: role_in(row, "role_name")?,
         joined_at: column(row, "joined_at")?,
+        last_seen: column(row, "last_seen_at")?,
     })
 }
 
@@ -2670,9 +2675,17 @@ mod tests {
             "'ada@example.com'::text",
             "'owner'::text",
             "now()",
+            "now()",
         ];
-        let columns = ["staff_id", "name", "email", "role_name", "joined_at"];
-        for (at, wrong) in ["1", "1", "1", "1", "1"].into_iter().enumerate() {
+        let columns = [
+            "staff_id",
+            "name",
+            "email",
+            "role_name",
+            "joined_at",
+            "last_seen_at",
+        ];
+        for (at, wrong) in ["1", "1", "1", "1", "1", "1"].into_iter().enumerate() {
             let mut values = member;
             values[at] = wrong;
             let rows = selected(&client, &values, &columns).await;
@@ -2694,8 +2707,8 @@ mod tests {
         }
     }
 
-    /// An answer with no row, or of the wrong type, to a Team page change or invite, or to a first business, is a
-    /// storage failure.
+    /// An answer with no row, or of the wrong type, to a Team page change or invite, or to a staff member's
+    /// businesses, is a storage failure.
     #[tokio::test]
     async fn a_team_change_answer_of_the_wrong_type_is_a_storage_failure() {
         let (pool, _database) = support::migrated().await;
@@ -2731,12 +2744,17 @@ mod tests {
             Role::Owner,
             &actor
         )));
-        let first = selected(&client, &["'3'::text"], &["tenant_id"]).await;
-        assert!(storage_failure(first_business_in(&first)));
+        let held = ["3::bigint", "'owner'::text"];
+        let columns = ["tenant_id", "role_name"];
+        for (at, wrong) in ["'3'::text", "'chef'::text"].into_iter().enumerate() {
+            let mut values = held;
+            values[at] = wrong;
+            let rows = selected(&client, &values, &columns).await;
+            assert!(storage_failure(membership_from(&rows[0])), "{wrong}");
+        }
         let bad = selected(&client, &["1"], &["staff_id"]).await;
         assert!(storage_failure(team_from(&bad, &[])));
         assert!(storage_failure(team_from(&[], &bad)));
-        assert_eq!(first_business_in(&[]), Ok(None));
     }
 
     /// A staff invite's answer of the wrong type, in any column, is a storage failure, never a guess.

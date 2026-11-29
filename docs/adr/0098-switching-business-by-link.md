@@ -32,15 +32,17 @@ business. Admin consoles show "last seen" as a rough time. The maintainer asked 
 - **A switch issues no new token.** A token is issued on every login, and ended on logout and when a role or account
   is removed, as ADR-0040 and ADR-0096 say. ASVS 7.2.4 asks for a new token on authentication, which a switch is not,
   and the token carries no business to rotate. ADR-0040's Sessions section reads this way from now on.
-- **The switcher sits at the header's left,** as in Vercel, Slack, Linear, Shopify, and Fresha, naming the current
+- **The switcher sits at the header's left,** as in Vercel, Slack, Linear, Shopify, and Fresha, which in the
+  settings shell is the sidebar's top, where Linear's sits, naming the current
   business, or on a staff member's own pages the one they used last. It opens a list of links, one per business the
   person works for, each to the same page there, or that business's home where the page is one only some roles see.
   It is a disclosure that works without script, and lists other businesses only for people at more than one.
 - **"Last seen" is kept per role.** A request at a business records the time on that role when the record is more
   than five minutes old, so a busy session writes at most once in five minutes per business. The Team page shows it
-  as a rough time, such as "Today" or "3 days ago", and "Never" for someone who has not opened the business.
+  as a rough time, such as "just now" or "3 days ago", and "Not seen yet" for someone who has not opened the business.
 - **A staff member's own pages name the business they used last,** by "last seen", or the one they joined first if
-  they have opened none, replacing ADR-0096's first business. Login lands there.
+  they have opened none, replacing ADR-0096's first business. Login lands on those pages naming it, until #158 gives
+  a business a home to land on.
 
 ## Alternatives considered
 
@@ -56,6 +58,8 @@ business. Admin consoles show "last seen" as a rough time. The maintainer asked 
 
 - A migration adds `last_seen_at` to `staff_roles`, with a function that records it under row security.
 - The staff store's first business becomes the last used one, and the staff header gains the switcher.
+- Until #158 gives a business a home, a business page exists only for those who may see its team, so the switcher
+  and the sidebar's business group list only those businesses.
 - #158's Team page acceptance is met, including "last seen". Its header switcher is met too, and its mock-ups may
   restyle it.
 - If a staff session ever caches a business's authorization, a switch must issue a new token again.

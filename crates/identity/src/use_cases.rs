@@ -5,9 +5,9 @@ use crate::domain::{
     Acceptance, Accepting, Account, AccountId, Actor, Addition, AdminSummary, Answer, BusinessId,
     CODES_IN_SET, Ceremony, CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error,
     FailedCheck, Fill, Invitation, InviteId, InviteToken, Issue, ListedSession, Login, MadeCodes,
-    Member, NewPasskey, NewStaffInvite, Permission, PersonName, RateLimit, Realm, RecoveryCode,
-    Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart, SessionToken,
-    Signer, StaffInvite, StaffIssue, Team, TeamChange, TeamInvite, TimeLeft,
+    Member, Membership, NewPasskey, NewStaffInvite, Permission, PersonName, RateLimit, Realm,
+    RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart,
+    SessionToken, Signer, StaffInvite, StaffIssue, Team, TeamChange, TeamInvite, TimeLeft,
 };
 use crate::passkeys::RelyingParty;
 use crate::ports::{AdminDirectory, CodeStore, LoginStore, StaffDirectory, StaffStore, TeamStore};
@@ -339,13 +339,13 @@ impl<S: TeamStore> Accounts<S> {
         }))
     }
 
-    /// The business a live session's staff member joined first, which their personal pages name; none for one who
-    /// holds no role.
+    /// The businesses a live session's staff member works for, with their roles, the last used first, which their
+    /// own pages and the switcher name (ADR-0098); none for one who holds no role.
     ///
     /// # Errors
     /// Fails if storage fails.
-    pub async fn first_business(&self, session: &Session) -> Result<Option<BusinessId>, Error> {
-        self.store.first_business(session.admin()).await
+    pub async fn businesses(&self, session: &Session) -> Result<Vec<Membership>, Error> {
+        self.store.businesses(session.admin()).await
     }
 
     /// The member's business's staff and open invites, for a member who may see them; none otherwise.
