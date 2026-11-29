@@ -2,6 +2,8 @@
 
 - Status: Accepted
 - Date: 2026-11-27
+- How staff switch business, "last seen", and the business their own pages name, amended by
+  [ADR-0098](0098-switching-business-by-link.md)
 
 ## Context
 

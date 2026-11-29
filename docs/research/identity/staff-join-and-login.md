@@ -46,6 +46,7 @@ businesses moves between them through a switcher, not by logging in again.
 - Stripe switches accounts from the account's name at the top left; its documentation gives no account in the
   Dashboard's address ([Stripe: multiple accounts](https://docs.stripe.com/get-started/account/multiple-accounts)).
   Square has no switcher; a person in two businesses signs out of one, by its community's account
+  (Note, 2026-11-28: Square's Dashboard now has a switcher; see [switching business](switching-business.md).)
   ([Square Community](https://community.squareup.com/t5/Archived-Discussions-Read-Only/I-own-2-companies-I-need-to-switch-accounts-in-Dashboard-without/m-p/397498)).
 
 ## After logging in, a person lands in one business
@@ -150,7 +151,8 @@ for its module's role, so a lookup role, whose functions run with row security f
   one person's businesses. Writes stay with the module role in the business's own transaction: joining reads the
   invite, then adds the role and spends the invite where `app.tenant_id` names its business.
 - **Sessions:** a staff session belongs to the person, as ADR-0048 has it, and switching business issues a new token
-  (ADR-0040); with one business per person in this slice, there is nothing to switch yet.
+  (ADR-0040); with one business per person in this slice, there is nothing to switch yet. (Note, 2026-11-28:
+  [ADR-0098](../../adr/0098-switching-business-by-link.md) drops the new token, since the session holds no business.)
 
 ## Redeeming an invite binds it to one account
 

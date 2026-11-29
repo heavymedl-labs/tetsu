@@ -5,6 +5,8 @@
   [ADR-0092](0092-a-service-per-realm-before-domains.md), superseding [ADR-0061](0061-one-service-until-domains.md)'s
   shared service
 - Date: 2026-11-11
+- A staff session holds no business, and switching business issues no new token, amended by
+  [ADR-0098](0098-switching-business-by-link.md)
 - Supersedes the rule in [ADR-0029](0029-security-target-revised.md) that #9's ADR decides recovery and records
   any relaxation of `v5.0.0-6.3.3`; both move to #105's ADR
 - Rules on linking client profiles, and on adding a passkey during recovery, superseded by
