@@ -103,6 +103,7 @@ number, and add a row below. Never renumber.
 | [0096](0096-staff-permissions-and-the-team-page.md) | Staff permissions and the Team page | Adding a staff permission or check, or changing a business's Team page | Accepted |
 | [0097](0097-saving-recovery-codes.md) | Saving recovery codes | Changing how staff make, save, or replace recovery codes | Accepted |
 | [0098](0098-switching-business-by-link.md) | Switching business by link | Moving staff between businesses, or changing what a staff session holds | Accepted |
+| [0099](0099-the-notification-address.md) | The notification address | Adding, confirming, or using a staff member's notification address, or emailing a code | Accepted |
 | [0068](0068-no-demo-note.md) | No demo note | Changing what marks a demo page | Proposed |
 
 ## Open decisions
