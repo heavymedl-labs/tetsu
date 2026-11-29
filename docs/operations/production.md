@@ -116,8 +116,9 @@ in Ohio, on the free instance, from the private image `ghcr.io/heavymedl-labs/te
 `ghcr-tetsu` registry credential, with auto-deploy off. `deploy.yml` names no host: it reads each realm's service and
 origin from variables of the GitHub environment `production`, set to let only `main` deploy, and `scripts/host.py`
 holds every call to Render, with its token from that environment's `HOST_TOKEN` secret, so moving hosts changes that
-script and these values. A deploy checks every one of them is set, and that each realm's service is its own, before
-it resets or migrates anything.
+script and these values. A deploy checks every one of them is set, that each realm's service is its own, and that
+each service sets its `TETSU_SERVES` and the origins it refuses to start without, below, before it resets or migrates
+anything.
 
 | Service | Serves | Service variable | Origin variable |
 | --- | --- | --- | --- |

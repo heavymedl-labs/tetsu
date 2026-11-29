@@ -4,11 +4,13 @@ moving to another host changes this file and the deploy environment's values, no
 Render today (ADR-0012), and its token comes from HOST_TOKEN.
 
 check asks the host about each realm's service, given as <service>=<origin>: each is named, its own, readable
-with the token, and served at that origin. deploy sends one image to each named service. database-url
-prints a service's DATABASE_URL, for the steps that act as the application. install puts the host's command
-line tool in a folder, only when its checksum matches the pinned one.
+with the token, and served at that origin. settings asks the host that a service sets each NAME=value it is
+given, such as the origins it refuses to start without. deploy sends one image to each named service.
+database-url prints a service's DATABASE_URL, for the steps that act as the application. install puts the
+host's command line tool in a folder, only when its checksum matches the pinned one.
 
-usage: scripts/host.py check <id>=<origin>... | deploy <digest> <id>... | database-url <id> | install <folder>
+usage: scripts/host.py check <id>=<origin>... | settings <id> <NAME>=<value>... | deploy <digest> <id>... |
+       database-url <id> | install <folder>
 """
 
 import hashlib
@@ -75,6 +77,37 @@ def check(pairs):
             raise HostError(f"{service} serves {served}, not {origin}; deploying nothing")
 
 
+def settings(service, wanted):
+    """Fails unless `service` sets each `NAME=value` in `wanted` to that value, ignoring the spaces around it
+    as the service does, so a service that would refuse to start, or lead somewhere else, stops the deploy
+    before anything changes. A failure names the setting but never prints the value the host holds, which for
+    another setting could be a secret."""
+    named([service])
+    split = [pair.partition("=") for pair in wanted]
+    if not all(name and value for name, _, value in split):
+        raise HostError("every setting must be NAME=value; deploying nothing")
+    for name, _, value in split:
+        found = setting(service, name)
+        if found is None:
+            raise HostError(f"{service}'s {name} is not set, or could not be read; deploying nothing")
+        if found.strip() != value:
+            raise HostError(f"{service}'s {name} is not {value}; deploying nothing")
+
+
+def setting(service, name):
+    """The value `service` sets for the variable `name`, or none when it sets none, or none as text."""
+    body = fetched(
+        f"{API}/services/{service}/env-vars/{name}",
+        f"Authorization: Bearer {token()}",
+        "Accept: application/json",
+    )
+    try:
+        value = json.loads(body or b"{}").get("value")
+    except (ValueError, AttributeError):
+        value = None
+    return value if isinstance(value, str) else None
+
+
 def deploy(digest, services):
     """Deploys `digest` to each service in turn, waiting for each, once each is named and its own."""
     named(services)
@@ -97,16 +130,8 @@ def fetched(url, *headers):
 
 def database_url(service):
     """The DATABASE_URL a service runs with."""
-    body = fetched(
-        f"{API}/services/{service}/env-vars/DATABASE_URL",
-        f"Authorization: Bearer {token()}",
-        "Accept: application/json",
-    )
-    try:
-        value = json.loads(body or b"{}").get("value", "")
-    except (ValueError, AttributeError):
-        value = ""
-    if not isinstance(value, str) or not POSTGRES.fullmatch(value):
+    value = setting(service, "DATABASE_URL") or ""
+    if not POSTGRES.fullmatch(value):
         raise HostError(f"{service}'s DATABASE_URL could not be read as a Postgres URL")
     return value
 
@@ -128,14 +153,18 @@ def install(folder):
 def main(args):
     command, rest = (args[0], args[1:]) if args else ("", [])
     valid = (
-        (command == "deploy" and len(rest) > 1 and DIGEST.fullmatch(rest[0])) or (command == "check" and rest)
+        (command == "deploy" and len(rest) > 1 and DIGEST.fullmatch(rest[0]))
+        or (command == "check" and rest)
+        or (command == "settings" and len(rest) > 1)
     ) or (command in ("database-url", "install") and len(rest) == 1)
     if not valid:
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+        print(__doc__[__doc__.index("usage:") :].strip(), file=sys.stderr)
         return 2
     try:
         if command == "check":
             check(rest)
+        elif command == "settings":
+            settings(rest[0], rest[1:])
         elif command == "deploy":
             deploy(rest[0], rest[1:])
         elif command == "database-url":

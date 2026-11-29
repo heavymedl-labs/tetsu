@@ -1,5 +1,6 @@
-"""The host script deploys one image to every service or to none it could not check first, reads a
-service's database URL, and installs the host's command line tool only when its checksum matches."""
+"""The host script deploys one image to every service or to none it could not check first, confirms each
+service's own settings, reads a service's database URL, and installs the host's command line tool only when
+its checksum matches."""
 
 import hashlib
 import http.server
@@ -180,6 +181,51 @@ class HostTest(unittest.TestCase):
         self.assertEqual(missing.returncode, 1)
         self.assertIn("could not be read as a Postgres URL", missing.stderr)
 
+    def test_a_service_settings_check_confirms_each_with_the_host(self):
+        api = Server(
+            {
+                "/services/srv-site/env-vars/TETSU_STAFF_ORIGIN": (200, b'{"value": "https://app.example"}'),
+                "/services/srv-site/env-vars/TETSU_SERVES": (200, b'{"value": " site\\n"}'),
+            }
+        )
+        self.addCleanup(api.close)
+        wanted = ["TETSU_STAFF_ORIGIN=https://app.example", "TETSU_SERVES=site"]
+        result = self.host("settings", "srv-site", *wanted, HOST_API=api.url)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            api.seen,
+            [
+                ("/services/srv-site/env-vars/TETSU_STAFF_ORIGIN", f"Bearer {STAND_IN}"),
+                ("/services/srv-site/env-vars/TETSU_SERVES", f"Bearer {STAND_IN}"),
+            ],
+        )
+
+    def test_a_service_setting_missing_or_wrong_stops_the_deploy(self):
+        api = Server(
+            {
+                "/services/srv-site/env-vars/TETSU_STAFF_ORIGIN": (200, b'{"value": "https://old.example"}'),
+                "/services/srv-site/env-vars/TETSU_ODD": (200, b'{"value": 7}'),
+            }
+        )
+        self.addCleanup(api.close)
+        for wanted, said in [
+            (
+                "TETSU_STAFF_ORIGIN=https://app.example",
+                "srv-site's TETSU_STAFF_ORIGIN is not https://app.example; deploying nothing",
+            ),
+            ("TETSU_SERVES=site", "srv-site's TETSU_SERVES is not set, or could not be read"),
+            ("TETSU_ODD=7", "srv-site's TETSU_ODD is not set, or could not be read"),
+            ("TETSU_SERVES=", "every setting must be NAME=value"),
+            ("TETSU_SERVES", "every setting must be NAME=value"),
+        ]:
+            result = self.host("settings", "srv-site", wanted, HOST_API=api.url)
+            self.assertEqual(result.returncode, 1, wanted)
+            self.assertIn(said, result.stderr)
+            self.assertNotIn("old.example", result.stderr)
+        unnamed = self.host("settings", "", "TETSU_SERVES=site", HOST_API=api.url)
+        self.assertEqual(unnamed.returncode, 1)
+        self.assertIn("every realm's service must be named", unnamed.stderr)
+
     def tool(self):
         """A zip holding the host's tool as its release names it, and that zip's SHA-256."""
         data = io.BytesIO()
@@ -207,6 +253,8 @@ class HostTest(unittest.TestCase):
             ["deploy"],
             ["deploy", "not-a-digest", "srv"],
             ["check"],
+            ["settings"],
+            ["settings", "srv-site"],
             ["database-url"],
             ["install"],
             ["ship"],

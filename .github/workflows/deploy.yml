@@ -124,7 +124,13 @@ jobs:
           SITE_ORIGIN: ${{ vars.SITE_ORIGIN }}
           ADMIN_ORIGIN: ${{ vars.ADMIN_ORIGIN }}
           STAFF_ORIGIN: ${{ vars.STAFF_ORIGIN }}
-        run: python3 scripts/host.py check "$SITE=$SITE_ORIGIN" "$ADMIN=$ADMIN_ORIGIN" "$STAFF=$STAFF_ORIGIN"
+        # Each service also sets what it serves and the origins it refuses to start without (ADR-0094), so a
+        # missing one stops the deploy here, not after migrating.
+        run: |
+          python3 scripts/host.py check "$SITE=$SITE_ORIGIN" "$ADMIN=$ADMIN_ORIGIN" "$STAFF=$STAFF_ORIGIN"
+          python3 scripts/host.py settings "$SITE" TETSU_SERVES=site "TETSU_STAFF_ORIGIN=$STAFF_ORIGIN"
+          python3 scripts/host.py settings "$ADMIN" TETSU_SERVES=admin "TETSU_ADMIN_ORIGIN=$ADMIN_ORIGIN"
+          python3 scripts/host.py settings "$STAFF" TETSU_SERVES=staff "TETSU_STAFF_ORIGIN=$STAFF_ORIGIN"
       - name: Find the digest a passing CI run recorded for that exact commit
         id: image
         env:
