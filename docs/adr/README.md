@@ -104,6 +104,7 @@ number, and add a row below. Never renumber.
 | [0097](0097-saving-recovery-codes.md) | Saving recovery codes | Changing how staff make, save, or replace recovery codes | Accepted |
 | [0098](0098-switching-business-by-link.md) | Switching business by link | Moving staff between businesses, or changing what a staff session holds | Accepted |
 | [0099](0099-the-notification-address.md) | The notification address | Adding, confirming, or using a staff member's notification address, or emailing a code | Accepted |
+| [0100](0100-demo-owners-through-the-seed.md) | Demo owners through the seed | Changing who owns a demo business, the seed format, or creating a business with its owner | Accepted |
 | [0068](0068-no-demo-note.md) | No demo note | Changing what marks a demo page | Proposed |
 
 ## Open decisions
