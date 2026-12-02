@@ -384,6 +384,15 @@ impl Tenant {
     }
 }
 
+/// A tenant as a list of businesses names it: its id, slug, and name, for a page that knows it only by id, such as
+/// a staff member's list of the businesses they work at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub id: i64,
+    pub slug: String,
+    pub name: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

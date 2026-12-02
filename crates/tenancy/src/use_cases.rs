@@ -1,6 +1,6 @@
 //! Use cases, reached only through [`Tenants`] (ADR-0021).
 
-use crate::domain::{Error, NewTenant, Slug, Tenant};
+use crate::domain::{Error, Named, NewTenant, Slug, Tenant};
 use crate::ports::TenantStore;
 
 /// Tenancy's use cases over a store. It offers nothing that reaches the store, so a caller outside Tenancy can
@@ -39,22 +39,21 @@ impl<S: TenantStore> Tenants<S> {
             .ok_or(Error::NotFound)
     }
 
-    /// The name of the business with an id, for a page that knows it only by id, such as a staff invite's; none
-    /// for an id no tenant has.
+    /// The tenants with these ids, in the order asked, for a page that knows businesses only by id, such as a
+    /// staff invite's or a staff member's list of the businesses they work at, in one call however many there are.
+    /// An id no tenant has is left out, and an id asked twice is named once.
     ///
     /// # Errors
     /// Fails if storage fails.
-    pub async fn name(&self, id: i64) -> Result<Option<String>, Error> {
-        self.store.find_name(id).await
-    }
-
-    /// The slug of the business with an id, for a page that links to it knowing only its id, such as a staff
-    /// member's link to their business's Team page; none for an id no tenant has.
-    ///
-    /// # Errors
-    /// Fails if storage fails.
-    pub async fn slug(&self, id: i64) -> Result<Option<String>, Error> {
-        self.store.find_slug(id).await
+    pub async fn named(&self, ids: &[i64]) -> Result<Vec<Named>, Error> {
+        let mut found = self.store.find_named(ids).await?;
+        let mut named = Vec::with_capacity(found.len());
+        for id in ids {
+            if let Some(at) = found.iter().position(|tenant| tenant.id == *id) {
+                named.push(found.swap_remove(at));
+            }
+        }
+        Ok(named)
     }
 
     /// Moves the tenant at an address to a new slug and its address, such as one whose address a release has

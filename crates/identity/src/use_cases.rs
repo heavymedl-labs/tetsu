@@ -6,10 +6,10 @@ use crate::domain::{
     AddressConfirmed, AddressRemoved, AdminSummary, Answer, BusinessId, CODES_IN_SET, Ceremony,
     CeremonyKind, CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck, Fill,
     Invitation, InviteId, InviteToken, Issue, ListedSession, Login, MadeCodes, MailKey, Member,
-    Membership, NewPasskey, NewStaffInvite, NotificationAddress, Permission, PersonName, RateLimit,
-    Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
-    SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, Team, TeamChange, TeamInvite,
-    TimeLeft,
+    Membership, NewPasskey, NewStaffInvite, NotificationAddress, Owning, Permission, PersonName,
+    RateLimit, Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange, Session,
+    SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, Team, TeamChange,
+    TeamInvite, TimeLeft,
 };
 use crate::passkeys::RelyingParty;
 use crate::ports::{
@@ -226,6 +226,22 @@ impl<S: StaffDirectory> Accounts<S> {
             }
             None => Ok(Acceptance::Expired),
         }
+    }
+
+    /// Makes the staff member an email names the owner of a business, as seeding a demo business with its owner does
+    /// (ADR-0100). Only a business with no owner gains one, so a removal its owner made stands, and only a staff
+    /// member who has joined, by saving a passkey, and holds no role there becomes owner; a role held already is left
+    /// as it is, and no staff member is ever made, so the staff command invites anyone new.
+    ///
+    /// # Errors
+    /// Fails if storage fails.
+    pub async fn make_owner(
+        &self,
+        business: BusinessId,
+        email: &Address,
+        actor: &Actor,
+    ) -> Result<Owning, Error> {
+        self.store.make_owner(business, email, actor).await
     }
 
     /// Invites the staff member an email names to a business with a role, by a link good once and for seven days,

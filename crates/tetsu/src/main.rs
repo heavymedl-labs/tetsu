@@ -4,6 +4,7 @@ mod assets;
 mod logs;
 // build.rs embeds the front-end build with it. Compiled here too, its tests and mutants cover it.
 mod admin;
+mod business;
 mod chores;
 #[cfg_attr(
     not(test),
@@ -563,28 +564,30 @@ fn realm_pages(
 }
 
 /// Businesses as Identity's staff pages find them, read from Tenancy: by id for a staff invite's page (#111) and a
-/// staff member's first business, and by slug for a business's own pages (ADR-0096).
+/// staff member's list of their businesses, in one lookup (ADR-0100), and by slug for a business's own pages
+/// (ADR-0096).
 struct Businesses<S>(tetsu_tenancy::Tenants<S>);
 
 impl<S: tetsu_tenancy::TenantStore + Send + Sync> tetsu_identity::BusinessNames for Businesses<S> {
-    fn found(&self, business: tetsu_identity::BusinessId) -> tetsu_identity::Finding<'_> {
+    fn named<'a>(
+        &'a self,
+        businesses: &'a [tetsu_identity::BusinessId],
+    ) -> tetsu_identity::Listing<'a> {
         Box::pin(async move {
-            let id = business.get();
-            let name = self
+            let ids: Vec<i64> = businesses.iter().map(|business| business.get()).collect();
+            let named = self
                 .0
-                .name(id)
+                .named(&ids)
                 .await
                 .map_err(|error| tenancy_failed(&error))?;
-            let slug = self
-                .0
-                .slug(id)
-                .await
-                .map_err(|error| tenancy_failed(&error))?;
-            Ok(name.zip(slug).map(|(name, slug)| tetsu_identity::Business {
-                id: business,
-                slug,
-                name,
-            }))
+            Ok(named
+                .into_iter()
+                .map(|tenant| tetsu_identity::Business {
+                    id: tetsu_identity::BusinessId::new(tenant.id),
+                    slug: tenant.slug,
+                    name: tenant.name,
+                })
+                .collect())
         })
     }
 
@@ -634,7 +637,9 @@ async fn run_seed(
         return Ok(());
     }
     let pool = connect(&local(source)?).await?;
-    seed::apply(&tetsu_tenancy::postgres_store(pool), &seeds, say).await
+    let tenants = tetsu_tenancy::postgres_store(pool.clone());
+    let staff = tetsu_identity::postgres_staff_store(pool);
+    seed::apply(&tenants, &staff, &seeds, &operator::who(), say).await
 }
 
 /// The settings in the file `source` names where the command runs, for any the environment leaves unset (ADR-0050,
@@ -728,15 +733,17 @@ mod tests {
         let (tenants, tenant) = staff::tests::fern_studio(&database).await;
         let id = BusinessId::new(tenant.id().get());
         let businesses = Businesses(tenants);
-        let fern = Some(tetsu_identity::Business {
+        let business = tetsu_identity::Business {
             id,
             slug: "fern-studio".to_string(),
             name: "Fern Studio".to_string(),
-        });
+        };
+        let fern = Some(business.clone());
         assert_eq!(businesses.found(id).await, Ok(fern.clone()));
-        assert_eq!(businesses.at("fern-studio").await, Ok(fern));
+        assert_eq!(businesses.at("fern-studio").await, Ok(fern.clone()));
         let unknown = BusinessId::new(id.get() + 1);
         assert_eq!(businesses.found(unknown).await, Ok(None));
+        assert_eq!(businesses.named(&[unknown, id]).await, Ok(vec![business]));
         for slug in ["oak-yoga", "Fern Studio", "login"] {
             assert_eq!(businesses.at(slug).await, Ok(None), "{slug}");
         }

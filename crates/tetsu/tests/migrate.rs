@@ -39,11 +39,11 @@ async fn migrate_applies_each_module_and_a_rerun_changes_nothing() {
 
     let first = migrate(settings.url());
     assert!(first.status.success(), "{first:?}");
-    assert_eq!(applied_tenancy_migrations(&settings).await, 5);
+    assert_eq!(applied_tenancy_migrations(&settings).await, 6);
 
     let second = migrate(settings.url());
     assert!(second.status.success(), "{second:?}");
-    assert_eq!(applied_tenancy_migrations(&settings).await, 5);
+    assert_eq!(applied_tenancy_migrations(&settings).await, 6);
 }
 
 #[test]
@@ -206,7 +206,7 @@ async fn a_local_env_file_supplies_settings_and_the_environment_wins() {
         None,
     );
     assert!(from_file.status.success(), "{from_file:?}");
-    assert_eq!(applied_tenancy_migrations(&settings).await, 5);
+    assert_eq!(applied_tenancy_migrations(&settings).await, 6);
 
     let overridden = run(
         "DATABASE_URL=postgres://nobody@127.0.0.1:1/none\nDATABASE_TLS=disable\n",

@@ -15,10 +15,10 @@ use crate::domain::{
     Acceptance, Account, AccountId, Actor, Addition, AddressAsked, AddressConfirmed,
     AddressRemoved, AdminSummary, BusinessId, CeremonyKind, CodeSet, Disabling, Ending, Error,
     FailedCheck, HeldPasskey, Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member,
-    Membership, NewPasskey, NewStaffInvite, NotificationAddress, OpenInvite, PersonName, RateLimit,
-    Realm, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId, SessionStart,
-    Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite, TeamMember,
-    TimeLeft,
+    Membership, NewPasskey, NewStaffInvite, NotificationAddress, OpenInvite, Owning, PersonName,
+    RateLimit, Realm, Redemption, Refusal, Removal, Role, RoleChange, Session, SessionId,
+    SessionStart, Signer, StaffIssue, TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite,
+    TeamMember, TimeLeft,
 };
 use crate::ports::{
     AddressStore, AdminDirectory, AdminStore, CodeStore, LoginStore, StaffDirectory, StaffStore,
@@ -160,6 +160,10 @@ pub static MIGRATIONS: LazyLock<Vec<Migration>> = LazyLock::new(|| {
             version: 23,
             sql: include_str!("../../migrations/0023_staff_notification_address.sql"),
         },
+        Migration {
+            version: 24,
+            sql: include_str!("../../migrations/0024_staff_owner.sql"),
+        },
     ]
 });
 /// Identity's schema, which names the role its transactions act as (ADR-0042).
@@ -173,6 +177,7 @@ const SESSION_LEFT: &str = include_str!("../../sql/session_left.sql");
 const LOG_OUT: &str = include_str!("../../sql/log_out.sql");
 const ISSUE_INVITE: &str = include_str!("../../sql/issue_invite.sql");
 const STAFF_ISSUE_INVITE: &str = include_str!("../../sql/staff_issue_invite.sql");
+const STAFF_MAKE_OWNER: &str = include_str!("../../sql/staff_make_owner.sql");
 const STAFF_INVITATION: &str = include_str!("../../sql/staff_invitation.sql");
 const STAFF_ACCEPT_INVITE: &str = include_str!("../../sql/staff_accept_invite.sql");
 const STAFF_BUSINESS: &str = include_str!("../../sql/staff_business.sql");
@@ -1167,6 +1172,24 @@ impl StaffDirectory for PostgresStaff {
         .ok_or_else(answered_nothing)
     }
 
+    async fn make_owner(
+        &self,
+        business: BusinessId,
+        email: &Address,
+        actor: &Actor,
+    ) -> Result<Owning, Error> {
+        // As an invite's, the event says whether the person has joined, or is disabled, which may be from another
+        // business, so it goes to Tetsu's record.
+        self.decided(
+            Place::ForTetsu(business.get()),
+            STAFF_MAKE_OWNER,
+            &[&email.as_str()],
+            |rows| owning(rows, business, actor),
+        )
+        .await?
+        .ok_or_else(answered_nothing)
+    }
+
     async fn invitation(&self, link: &[u8; 32]) -> Result<Option<Invitation>, Error> {
         self.query(STAFF_INVITATION, &[&link.as_slice()])
             .await?
@@ -1838,6 +1861,37 @@ fn staff_issuance(
     Ok((
         Some(issue),
         Some(reasoned("identity.staff_invited", actor, reason, payload)),
+    ))
+}
+
+/// What making an owner came to, with its event: changed for an owner made, unchanged for a role held already, and
+/// refused for a business with an owner already, or someone disabled or not joined, which the payload names.
+fn owning(rows: &[Row], business: BusinessId, actor: &Actor) -> Decided<Owning> {
+    let row = rows.first().ok_or_else(answered_nothing)?;
+    let outcome: String = column(row, "outcome")?;
+    let owner: Option<i64> = column(row, "owner")?;
+    let (owning, done) = match (outcome.as_str(), owner) {
+        ("owner", Some(staff)) => (Owning::Made(AccountId::new(staff)), "changed"),
+        ("held", Some(staff)) => (Owning::Held(AccountId::new(staff)), "unchanged"),
+        ("owned", _) => (Owning::Owned, "refused"),
+        ("disabled", _) => (Owning::Disabled, "refused"),
+        ("unjoined", _) => (Owning::Unjoined, "refused"),
+        _ => {
+            return Err(Error::Storage(format!(
+                "making an owner answered {outcome:?}"
+            )));
+        }
+    };
+    let reason = (done == "refused").then_some(outcome.as_str());
+    let payload = json!({
+        "business_id": business.get(),
+        "staff_id": owner,
+        "role": "owner",
+        "reason": reason,
+    });
+    Ok((
+        Some(owning),
+        Some(event("identity.staff_owner_made", actor, done, payload)),
     ))
 }
 

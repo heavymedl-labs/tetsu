@@ -6,7 +6,7 @@ use tetsu_postgres::{Failure, ModuleTransaction, Pool, TenantTransaction};
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
-use crate::domain::{Color, Error, Location, NewTenant, Slug, Tenant, TenantId, Theme};
+use crate::domain::{Color, Error, Location, Named, NewTenant, Slug, Tenant, TenantId, Theme};
 use crate::ports::TenantStore;
 use crate::use_cases::Tenants;
 
@@ -31,6 +31,10 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 5,
         sql: include_str!("../../migrations/0005_tenant_slug.sql"),
     },
+    Migration {
+        version: 6,
+        sql: include_str!("../../migrations/0006_tenants_named.sql"),
+    },
 ];
 /// Tenancy's schema, which names the role its transactions act as (ADR-0042).
 const SCHEMA: &str = "tenancy";
@@ -41,8 +45,7 @@ const FIND_TENANT: &str = include_str!("../../sql/find_tenant_by_address.sql");
 const FIND_LOCATIONS: &str = include_str!("../../sql/find_locations.sql");
 const FIND_ADDRESSES_IN_USE: &str = include_str!("../../sql/find_addresses_in_use.sql");
 const RENAME_TENANT: &str = include_str!("../../sql/rename_tenant.sql");
-const FIND_TENANT_NAME: &str = include_str!("../../sql/find_tenant_name.sql");
-const FIND_TENANT_SLUG: &str = include_str!("../../sql/find_tenant_slug.sql");
+const FIND_TENANTS_NAMED: &str = include_str!("../../sql/find_tenants_named.sql");
 /// Tenancy over Postgres, for the composition root. It returns the use cases, never the store itself
 /// (ADR-0021).
 ///
@@ -153,41 +156,39 @@ impl TenantStore for PostgresTenants {
         clear_if_stale(&self.pool, result)
     }
 
-    async fn find_name(&self, id: i64) -> Result<Option<String>, Error> {
+    async fn find_named(&self, ids: &[i64]) -> Result<Vec<Named>, Error> {
         let mut client = self.pool.get().await.map_err(pool_error)?;
-        let result = by_id(&mut client, FIND_TENANT_NAME, id, "name").await;
-        clear_if_stale(&self.pool, result)
-    }
-
-    async fn find_slug(&self, id: i64) -> Result<Option<String>, Error> {
-        let mut client = self.pool.get().await.map_err(pool_error)?;
-        let result = by_id(&mut client, FIND_TENANT_SLUG, id, "slug").await;
+        let result = named(&mut client, ids).await;
         clear_if_stale(&self.pool, result)
     }
 }
 
-/// A tenant's name or slug, the `column` that `statement` answers, through Tenancy's function, one tenant a call.
-async fn by_id(
-    client: &mut Object,
-    statement: &str,
-    id: i64,
-    column: &str,
-) -> Result<Option<String>, Error> {
+/// The tenants with these ids, through Tenancy's function, in one call.
+async fn named(client: &mut Object, ids: &[i64]) -> Result<Vec<Named>, Error> {
     let transaction = ModuleTransaction::begin(client, SCHEMA)
         .await
         .map_err(|e| database(&e))?;
     let statement = transaction
-        .prepare_cached(statement)
+        .prepare_cached(FIND_TENANTS_NAMED)
         .await
         .map_err(|e| database(&e))?;
-    let found = transaction
-        .query_one(&statement, &[&id])
+    let rows = transaction
+        .query(&statement, &[&ids])
         .await
-        .map_err(|e| database(&e))?
-        .try_get(column)
+        .map_err(|e| database(&e))?;
+    let named = rows
+        .iter()
+        .map(|row| {
+            Ok(Named {
+                id: row.try_get("id")?,
+                slug: row.try_get("slug")?,
+                name: row.try_get("name")?,
+            })
+        })
+        .collect::<Result<Vec<_>, tokio_postgres::Error>>()
         .map_err(|e| database(&e))?;
     transaction.commit().await.map_err(|e| commit_error(&e))?;
-    Ok(found)
+    Ok(named)
 }
 
 /// Renames through Tenancy's function, the only way its role changes a slug or an address.

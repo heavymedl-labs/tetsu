@@ -38,8 +38,11 @@ the old instance in the minute between the Migrate step and Render's switch to t
 
 Every deploy that migrates then seeds the demo businesses from the private `tetsu-demos` repository, with the image
 it deploys, as `tetsu_app` ([ADR-0062](../adr/0062-seeding-from-the-deploy.md)). Seeding skips businesses that exist,
-so a deploy that resets a module leaves them complete. To add a business, add its file to `tetsu-demos` and run a
-deploy.
+so a deploy that resets a module leaves them complete. It also makes each file's owner the owner of a business with
+none, once they have joined ([ADR-0100](../adr/0100-demo-owners-through-the-seed.md)). To add a business, add its file to
+`tetsu-demos` and run a deploy. On a fresh environment, or after a reset of identity, the seed reports that the owner
+has not joined: invite them to one business with `tetsu staff invite <business> <name> <email> --role owner`, and the
+next deploy makes them owner of the rest that have no owner.
 
 ## Neon
 

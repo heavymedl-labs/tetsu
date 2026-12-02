@@ -194,8 +194,9 @@ jobs:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: docker run --rm -e DATABASE_URL "$DIGEST" check
       # The demo businesses, from the private tetsu-demos repository, with the image being deployed (ADR-0062).
-      # Seeding skips businesses that exist, so after a reset the demo businesses are complete again. The files are read with a
-      # token that reaches only that repository, and seeded as the application role, whose URL lives on the site's service.
+      # Seeding skips businesses that exist, so after a reset the demo businesses are complete again, and gives each with no owner
+      # the owner its file names, once they have joined (ADR-0100). The files are read with a token that reaches only that repository,
+      # and seeded as the application role, whose URL lives on the site's service.
       - name: Fetch the demo businesses
         if: inputs.rollback_to == ''
         env:

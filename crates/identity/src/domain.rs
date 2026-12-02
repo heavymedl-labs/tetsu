@@ -1403,6 +1403,21 @@ pub enum StaffIssue {
     Member,
 }
 
+/// What making a staff member a business's owner came to (ADR-0100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Owning {
+    /// This staff member is the business's owner now.
+    Made(AccountId),
+    /// This staff member holds a role at the business already, which is left as it is.
+    Held(AccountId),
+    /// The business has an owner already, so gains none, and a removal its owner made stands.
+    Owned,
+    /// The staff member is disabled, and is made nothing.
+    Disabled,
+    /// No staff member with that email has joined, by saving a passkey; the staff command invites them.
+    Unjoined,
+}
+
 /// A staff invite to issue: to which business, whom, by email, and as what. A name is used only for someone new,
 /// since only a staff member changes their own (ADR-0040).
 #[derive(Debug, Clone, PartialEq, Eq)]

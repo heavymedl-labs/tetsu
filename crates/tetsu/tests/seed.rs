@@ -100,12 +100,40 @@ mod support {
         postgres_store(pool(settings).expect("a pool"))
     }
 
+    /// The sample file in format 2, owned by ada@example.com, written into `folder`.
+    pub fn owned(folder: &Path) -> PathBuf {
+        let file = variant(folder, "owned.toml", "format = 1", "format = 2");
+        let mut text = std::fs::read_to_string(&file).expect("reads");
+        text.push_str("\n[tenant.owner]\nemail = \"ada@example.com\"\n");
+        std::fs::write(&file, text).expect("writes");
+        file
+    }
+
+    /// Ada Park, at ada@example.com, as a staff member who has joined, made by the database administrator; her id.
+    pub async fn joined(settings: &Settings) -> i64 {
+        let admin = tetsu_postgres::connect(settings).await.expect("connects");
+        admin
+            .batch_execute(
+                "INSERT INTO identity.staff (name, email) VALUES ('Ada Park', 'ada@example.com');
+                 INSERT INTO identity.staff_passkeys (credential_id, staff_id, passkey, created_at)
+                   SELECT sha256('ada'::bytea), id, '{}', now() FROM identity.staff",
+            )
+            .await
+            .expect("makes a joined staff member");
+        admin
+            .query_one("SELECT id FROM identity.staff", &[])
+            .await
+            .expect("reads")
+            .try_get(0)
+            .expect("an id")
+    }
+
     pub fn text(bytes: &[u8]) -> String {
         String::from_utf8(bytes.to_vec()).expect("output is UTF-8")
     }
 }
 
-use support::{check, folder, migrate, sample, seed, store, text, variant};
+use support::{check, folder, joined, migrate, owned, sample, seed, store, text, variant};
 
 #[test]
 fn check_accepts_a_valid_file_without_a_database() {
@@ -133,11 +161,11 @@ fn check_reports_a_newer_format_as_newer() {
         &folder,
         "newer.toml",
         "format = 1",
-        "format = 2\nextra = true",
+        "format = 3\nextra = true",
     );
     let stderr = text(&check(&newer).stderr);
     assert!(
-        stderr.contains("format 2 is newer than this tetsu reads, which is 1"),
+        stderr.contains("format 3 is newer than this tetsu reads, which is 2"),
         "{stderr}"
     );
 }
@@ -226,6 +254,49 @@ async fn seed_creates_the_tenant_and_a_rerun_skips_it() {
     let second = seed(&settings, &sample());
     assert!(second.status.success(), "{second:?}");
     assert!(text(&second.stdout).contains("skipped sample-studio"));
+}
+
+/// A format 2 file's owner is made the business's owner once they have joined, by the next seed even though the
+/// business exists, and a later seed leaves their role as it is; no line names their email (ADR-0100).
+#[tokio::test]
+async fn seed_makes_a_joined_owner_the_owner_of_a_business_that_exists() {
+    let settings = fresh_database().await.expect("a test database");
+    migrate(&settings);
+    let folder = folder();
+    let file = owned(&folder);
+
+    let first = seed(&settings, &file);
+    assert!(first.status.success(), "{first:?}");
+    let said = text(&first.stdout);
+    assert!(said.contains("created sample-studio"), "{said}");
+    assert!(
+        said.contains("sample-studio has no owner from its file: they have not joined"),
+        "{said}"
+    );
+
+    let ada = joined(&settings).await;
+
+    let second = seed(&settings, &file);
+    assert!(second.status.success(), "{second:?}");
+    let said = text(&second.stdout);
+    assert!(said.contains("skipped sample-studio"), "{said}");
+    assert!(
+        said.contains(&format!(
+            "made staff member {ada} the owner of sample-studio"
+        )),
+        "{said}"
+    );
+
+    let third = seed(&settings, &file);
+    let said = text(&third.stdout);
+    assert!(
+        said.contains(&format!("staff member {ada} holds a role there already")),
+        "{said}"
+    );
+    for output in [&first, &second, &third] {
+        assert!(!text(&output.stdout).contains("ada@example.com"));
+        assert!(!text(&output.stderr).contains("ada@example.com"));
+    }
 }
 
 #[tokio::test]

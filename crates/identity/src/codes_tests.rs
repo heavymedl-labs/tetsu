@@ -323,7 +323,7 @@ async fn codes_that_cannot_be_read_are_an_error() {
 }
 
 /// Returns once `count` statements in the database wait on a lock, polling for at most five seconds.
-async fn waiting_on_locks(database: &TestDatabase, count: i64) {
+pub(crate) async fn waiting_on_locks(database: &TestDatabase, count: i64) {
     let client = connect(database).await.expect("connects");
     let waiting = "SELECT count(*) FROM pg_stat_activity
                    WHERE datname = current_database() AND wait_event_type = 'Lock'";

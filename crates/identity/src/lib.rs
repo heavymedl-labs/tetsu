@@ -38,6 +38,8 @@ mod login_tests;
 #[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
+mod owner_tests;
+#[cfg(test)]
 mod refusal_tests;
 #[cfg(test)]
 mod sessions_tests;
@@ -57,16 +59,16 @@ pub use domain::{
     AddressConfirmed, AddressRemoved, AdminSummary, Answer, BusinessId, Ceremony, CeremonyKind,
     CeremonyToken, CodeSet, Device, Disabling, Ending, Error, FailedCheck, HeldPasskey, Invitation,
     InviteId, InviteToken, Invitee, Issue, Limits, ListedSession, Login, MadeCodes, MailKey,
-    Member, Membership, NewPasskey, NewStaffInvite, NotificationAddress, OpenInvite, Permission,
-    PersonName, RateLimit, Realm, RecoveryCode, Redemption, Refusal, Removal, Role, RoleChange,
-    Session, SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue, TakenAddition,
-    TakenCeremony, Team, TeamChange, TeamInvite, TeamMember, TimeLeft,
+    Member, Membership, NewPasskey, NewStaffInvite, NotificationAddress, OpenInvite, Owning,
+    Permission, PersonName, RateLimit, Realm, RecoveryCode, Redemption, Refusal, Removal, Role,
+    RoleChange, Session, SessionId, SessionStart, SessionToken, Signer, StaffInvite, StaffIssue,
+    TakenAddition, TakenCeremony, Team, TeamChange, TeamInvite, TeamMember, TimeLeft,
 };
 pub use mail::{address_code_message, invite_message, staff_invite_message};
 pub use passkeys::RelyingParty;
 pub use ports::{
-    AddressStore, AdminDirectory, AdminStore, Business, BusinessNames, Finding, LoginStore, Post,
-    Posting, StaffDirectory, StaffStore, TeamStore,
+    AddressStore, AdminDirectory, AdminStore, Business, BusinessNames, Finding, Listing,
+    LoginStore, Post, Posting, StaffDirectory, StaffStore, TeamStore,
 };
 pub use use_cases::{Accounts, AskedAddress, Invited};
 

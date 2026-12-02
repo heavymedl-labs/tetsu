@@ -217,18 +217,25 @@ pub(super) fn last_group<'a, S: StaffStore + Send + Sync>(
     session: &'a Session,
 ) -> super::Grouped<'a> {
     Box::pin(async move {
-        let mut places = Vec::new();
-        for held in served.admins.businesses(session).await? {
-            if !held.role.may(Permission::SeeTeam) {
-                continue;
-            }
-            if let Some(business) = served.web.businesses.found(held.business).await? {
-                places.push(Place {
-                    team: team_of(&business.slug),
-                    name: business.name,
-                });
-            }
-        }
+        let teams: Vec<_> = served
+            .admins
+            .businesses(session)
+            .await?
+            .into_iter()
+            .filter(|held| held.role.may(Permission::SeeTeam))
+            .map(|held| held.business)
+            .collect();
+        let places = served
+            .web
+            .businesses
+            .named(&teams)
+            .await?
+            .into_iter()
+            .map(|business| Place {
+                team: team_of(&business.slug),
+                name: business.name,
+            })
+            .collect();
         Ok(Group::of(places))
     })
 }

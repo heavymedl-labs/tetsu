@@ -155,10 +155,10 @@ so write it as `%40`. Messages from Postgres may name the user or the database.
 ## Seed files
 
 Demo businesses live in the `tetsu-demos` repository, one tenant per file
-([ADR-0018](../../docs/adr/0018-demo-businesses-as-data.md)). Format 1:
+([ADR-0018](../../docs/adr/0018-demo-businesses-as-data.md)). Format 2:
 
 ```toml
-format = 1
+format = 2
 
 [tenant]
 slug = "sample-studio"    # 1 to 63 lowercase letters, digits, and inner hyphens, not a reserved name such as assets; address /sample-studio
@@ -171,7 +171,15 @@ accent = "#E5622B"
 [[tenant.locations]]      # any number, in display order
 name = "Main Street"      # 1 to 100 characters
 time_zone = "America/Denver"  # 1 to 100 characters
+
+[tenant.owner]            # format 2 needs it; format 1, still read, has none
+email = "owner@example.com"
 ```
+
+Seeding creates each business with its owner ([ADR-0100](../../docs/adr/0100-demo-owners-through-the-seed.md)): a
+business that exists is skipped, but gains its owner if it has none, so a removal its owner made stands. Only a
+staff member who has joined becomes owner, and a role they hold there already is left as it is. Seeding never makes a staff member, and its output names none by
+email; invite an owner who has not joined with `tetsu staff invite`, and the next seed makes them owner of the rest.
 
 Unknown fields, duplicate keys, and unknown formats fail, and two files may not share a slug. `format` is read
 first, so an older binary reports a newer file as newer. Every change to the format raises it, including a new

@@ -4,7 +4,7 @@ use crate::domain::{
     Acceptance, Account, AccountId, Actor, Addition, AddressAsked, AddressConfirmed,
     AddressRemoved, AdminSummary, BusinessId, CodeSet, Disabling, Ending, Error, FailedCheck,
     Invitation, InviteId, Invitee, Issue, ListedSession, Login, Member, Membership, NewPasskey,
-    NewStaffInvite, NotificationAddress, PersonName, RateLimit, Realm, Redemption, Refusal,
+    NewStaffInvite, NotificationAddress, Owning, PersonName, RateLimit, Realm, Redemption, Refusal,
     Removal, Role, RoleChange, Session, SessionId, SessionStart, Signer, StaffIssue, TakenAddition,
     TakenCeremony, Team, TeamChange, TeamInvite, TimeLeft,
 };
@@ -24,11 +24,25 @@ pub struct Business {
 /// A business as [`BusinessNames`] finds it, boxed so a page can hold any as `dyn BusinessNames`.
 pub type Finding<'a> = Pin<Box<dyn Future<Output = Result<Option<Business>, Error>> + Send + 'a>>;
 
+/// Businesses as [`BusinessNames`] lists them, boxed as [`Finding`] is.
+pub type Listing<'a> = Pin<Box<dyn Future<Output = Result<Vec<Business>, Error>> + Send + 'a>>;
+
 /// Where Identity finds a business, which Tenancy keeps: by id, for a page that knows it only by id, such as a staff
-/// invite's, and by slug, for a business's own pages (ADR-0096). The composition root fills it; none for an id or a
-/// slug no business has.
+/// invite's or a staff member's list of their businesses, and by slug, for a business's own pages (ADR-0096). The
+/// composition root fills it; none for an id or a slug no business has.
 pub trait BusinessNames: Send + Sync {
-    fn found(&self, business: BusinessId) -> Finding<'_>;
+    /// The businesses with these ids, in the order asked, in one lookup however many there are (ADR-0100); an id
+    /// no business has is left out.
+    fn named<'a>(&'a self, businesses: &'a [BusinessId]) -> Listing<'a>;
+
+    /// The business with an id, through [`BusinessNames::named`].
+    fn found(&self, business: BusinessId) -> Finding<'_> {
+        Box::pin(async move {
+            let mut named = self.named(&[business]).await?;
+            Ok(named.pop())
+        })
+    }
+
     fn at<'a>(&'a self, slug: &'a str) -> Finding<'a>;
 }
 
@@ -344,6 +358,15 @@ pub trait StaffDirectory {
         hash: &[u8; 32],
         actor: &Actor,
     ) -> impl Future<Output = Result<StaffIssue, Error>> + Send;
+
+    /// Makes the staff member an email names the owner of a business that has none, if they have joined and hold no
+    /// role there, and never makes a staff member (ADR-0100).
+    fn make_owner(
+        &self,
+        business: BusinessId,
+        email: &Address,
+        actor: &Actor,
+    ) -> impl Future<Output = Result<Owning, Error>> + Send;
 
     /// What an open invite link gives, read before anyone acts on it, or none for a link that ended, was replaced,
     /// or names someone disabled.

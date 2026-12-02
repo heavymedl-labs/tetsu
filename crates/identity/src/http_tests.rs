@@ -200,8 +200,12 @@ impl Businesses {
 }
 
 impl crate::BusinessNames for Businesses {
-    fn found(&self, business: crate::BusinessId) -> crate::Finding<'_> {
-        Box::pin(std::future::ready(Self::answer(Some(business.get()))))
+    fn named<'a>(&'a self, businesses: &'a [crate::BusinessId]) -> crate::Listing<'a> {
+        let named = businesses
+            .iter()
+            .filter_map(|business| Self::answer(Some(business.get())).transpose())
+            .collect();
+        Box::pin(std::future::ready(named))
     }
 
     fn at<'a>(&'a self, slug: &'a str) -> crate::Finding<'a> {

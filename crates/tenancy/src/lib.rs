@@ -11,7 +11,7 @@ mod use_cases;
 
 pub use adapters::http::router;
 pub use adapters::postgres::postgres_store;
-pub use domain::{Color, Error, Location, NewTenant, Slug, Tenant, TenantId, Theme};
+pub use domain::{Color, Error, Location, Named, NewTenant, Slug, Tenant, TenantId, Theme};
 pub use ports::TenantStore;
 pub use use_cases::Tenants;
 

@@ -319,12 +319,11 @@ mod tests {
             std::future::ready(Ok(held.cloned().collect()))
         }
 
-        fn find_name(&self, _: i64) -> impl Future<Output = Result<Option<String>, Error>> + Send {
-            std::future::ready(Ok(None))
-        }
-
-        fn find_slug(&self, _: i64) -> impl Future<Output = Result<Option<String>, Error>> + Send {
-            std::future::ready(Ok(None))
+        fn find_named(
+            &self,
+            _: &[i64],
+        ) -> impl Future<Output = Result<Vec<crate::Named>, Error>> + Send {
+            std::future::ready(Ok(Vec::new()))
         }
 
         /// Moves the tenant to the new slug's address; enough for routing, which is all these tests serve.

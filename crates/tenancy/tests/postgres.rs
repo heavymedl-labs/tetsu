@@ -3,7 +3,8 @@
 use tetsu_postgres::test_support::{TestDatabase, fresh_database, migrated_database};
 use tetsu_postgres::{migrate, pool};
 use tetsu_tenancy::{
-    Color, Error, Location, NewTenant, Slug, Tenancy, TenantStore, Tenants, Theme, postgres_store,
+    Color, Error, Location, Named, NewTenant, Slug, Tenancy, TenantStore, Tenants, Theme,
+    postgres_store,
 };
 
 #[cfg(test)]
@@ -59,38 +60,39 @@ async fn a_created_tenant_resolves_by_its_slug() {
     assert_eq!(names, ["Main Street", "Second Street"]);
 }
 
-/// A business's name is found by its id, as a staff invite names its business by id alone; an id no tenant has
-/// finds none.
+/// Businesses are named by id in one call, in the order asked, as a staff member's list of their businesses knows
+/// them by id alone (ADR-0100); an id no tenant has is left out, and one asked twice is named once. As the
+/// application role, so row-level security applies.
 #[tokio::test]
-async fn a_tenants_name_is_found_by_its_id() {
-    let (store, _database) = store_and_settings().await;
-    let created = store
-        .create(&tenant(
-            "sample-studio",
-            &[("Main Street", "America/Denver")],
-        ))
-        .await
-        .expect("creates");
-    let id = created.id().get();
-    assert_eq!(store.name(id).await, Ok(Some("Sample Studio".to_string())));
-    assert_eq!(store.name(id + 1).await, Ok(None));
-}
-
-/// A business's slug is found by its id, as a staff member's link to their business's pages knows it by id alone;
-/// an id no tenant has finds none.
-#[tokio::test]
-async fn a_tenants_slug_is_found_by_its_id() {
+async fn tenants_are_named_by_their_ids_in_the_order_asked() {
     let (store, _database) = app_store_and_settings().await;
-    let created = store
-        .create(&tenant(
-            "sample-studio",
-            &[("Main Street", "America/Denver")],
-        ))
+    let first = store
+        .create(&tenant("sample-studio", &[]))
         .await
-        .expect("creates");
-    let id = created.id().get();
-    assert_eq!(store.slug(id).await, Ok(Some("sample-studio".to_string())));
-    assert_eq!(store.slug(id + 1).await, Ok(None));
+        .expect("creates")
+        .id()
+        .get();
+    let second = store
+        .create(&tenant("other-studio", &[]))
+        .await
+        .expect("creates")
+        .id()
+        .get();
+    let named = |id: i64, slug: &str| Named {
+        id,
+        slug: slug.to_string(),
+        name: "Sample Studio".to_string(),
+    };
+    let unknown = first.max(second) + 1;
+    assert_eq!(
+        store.named(&[second, unknown, first, second]).await,
+        Ok(vec![
+            named(second, "other-studio"),
+            named(first, "sample-studio")
+        ])
+    );
+    assert_eq!(store.named(&[unknown]).await, Ok(Vec::new()));
+    assert_eq!(store.named(&[]).await, Ok(Vec::new()));
 }
 
 #[tokio::test]
@@ -552,8 +554,8 @@ async fn every_query_file_prepares() {
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         prepared += 1;
     }
-    // One per use the adapter makes of the database, find_tenant_slug.sql the newest (ADR-0096).
-    assert_eq!(prepared, 8);
+    // One per use the adapter makes of the database, find_tenants_named.sql the newest (ADR-0100).
+    assert_eq!(prepared, 7);
 }
 
 /// Logged in as the application role, as `tetsu serve` is, so row-level security applies (ADR-0042).
